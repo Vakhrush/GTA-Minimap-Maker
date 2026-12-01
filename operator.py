@@ -7,6 +7,7 @@ from pathlib import Path
 import shutil
 import re
 import tempfile
+from xml.sax.saxutils import escape
 from .floor_geometry import detect_floor_bounds, set_camera_world_height, set_camera_clipping
 from .camera_geometry import fit_camera, temporary_mlo_visibility
 from .preferences import map_resolution, background_options
@@ -176,6 +177,15 @@ def joaat(text):
     return h
 
 def build_gfx(target_dir, mlo_name, floor_data):
+    prefs = bpy.context.preferences.addons[__package__].preferences
+    author = getattr(prefs, 'author', '')
+    if re.search(r"[\x00-\x08\x0b\x0c\x0e-\x1f\ud800-\udfff\ufffe\uffff]", author):
+        raise ValueError(
+            "Author contains a character that XML does not support. "
+            "Edit the Author field in the add-on preferences"
+        )
+    author = author.strip()
+
     temp_swf = target_dir / "intEXAMPLE.swf"
     temp_xml = target_dir / "intEXAMPLE.xml"
 
@@ -198,8 +208,6 @@ def build_gfx(target_dir, mlo_name, floor_data):
 
     final_gfx = target_dir / f"int{hash_value}.gfx"
 
-    prefs = bpy.context.preferences.addons[__package__].preferences
-
     ffdec = Path(
         bpy.path.abspath(prefs.jpexs_path)
     ) / "ffdec-cli.exe"
@@ -219,9 +227,6 @@ def build_gfx(target_dir, mlo_name, floor_data):
     xml = xml.replace("col_name", mlo_name)
     xml = xml.replace("EXAMPLE", str(hash_value))
     mlo_col = bpy.data.objects.get(mlo_name) if mlo_name else None
-    author = getattr(prefs, 'author', '').strip()
-    if author:
-        xml = xml.replace("Bigbigdog", author)
 
     modify_date = datetime.utcnow().strftime("%Y-%m-%dT%H:%M:%SZ")
     xml = xml.replace("2014-10-29T17:03:43Z", modify_date)
@@ -267,6 +272,19 @@ def build_gfx(target_dir, mlo_name, floor_data):
 
         debug_print(f"[GFX] translate = ({move_x}, {move_y})")
         debug_print(f"[GFX] scale = {scale:.8f}")
+
+    if author:
+        # FFDec stores the XMP document inside an XML attribute. Character
+        # references also preserve backslashes through FFDec's string decoding.
+        publisher = escape(
+            author,
+            {'"': "&quot;", "'": "&apos;", "\\": "&#92;", "\t": "&#9;", "\n": "&#10;", "\r": "&#13;"},
+        )
+        xml = xml.replace(
+            "&lt;dc:publisher&gt;Bigbigdog&lt;/dc:publisher&gt;",
+            f"&lt;dc:publisher&gt;{escape(publisher)}&lt;/dc:publisher&gt;",
+            1,
+        )
 
     with open(temp_xml, "w", encoding="utf-8") as f:
         f.write(xml)
