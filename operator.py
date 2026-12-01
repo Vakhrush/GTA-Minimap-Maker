@@ -1,5 +1,6 @@
 import bpy
 import math
+import os
 import subprocess
 from datetime import datetime
 from pathlib import Path
@@ -27,6 +28,65 @@ def run_external(*args, **kwargs):
     if not debug_enabled():
         kwargs.update(stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     return subprocess.run(*args, **kwargs)
+
+
+def java_installed(ffdec_dir=None):
+    """Best-effort check for a Java runtime that ffdec-cli.exe can use."""
+    if shutil.which("java"):
+        return True
+
+    candidates = []
+    for var in ("JAVA_HOME", "JRE_HOME", "JDK_HOME"):
+        value = os.environ.get(var)
+        if value:
+            candidates.append(Path(value) / "bin" / "java.exe")
+    if ffdec_dir is not None:
+        candidates.append(Path(ffdec_dir) / "jre" / "bin" / "java.exe")
+    if any(path.exists() for path in candidates):
+        return True
+
+    try:
+        import winreg
+    except ImportError:
+        return False
+
+    keys = (
+        r"SOFTWARE\JavaSoft\Java Runtime Environment",
+        r"SOFTWARE\JavaSoft\JRE",
+        r"SOFTWARE\JavaSoft\Java Development Kit",
+        r"SOFTWARE\JavaSoft\JDK",
+    )
+    views = (winreg.KEY_WOW64_64KEY, winreg.KEY_WOW64_32KEY)
+    for key in keys:
+        for view in views:
+            try:
+                with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, key, 0, winreg.KEY_READ | view) as handle:
+                    if winreg.QueryInfoKey(handle)[0] > 0:
+                        return True
+            except OSError:
+                continue
+    return False
+
+
+def run_ffdec(ffdec, *ffdec_args):
+    """Run ffdec-cli.exe and turn launcher failures into readable errors."""
+    try:
+        return run_external([str(ffdec), *map(str, ffdec_args)], check=True)
+    except subprocess.CalledProcessError as e:
+        if not java_installed(Path(ffdec).parent):
+            raise Exception(
+                "Java is not installed. FFDec (JPEXS) needs a 64-bit Java runtime to work. "
+                "Install Java (for example Temurin from https://adoptium.net, with "
+                "'Set JAVA_HOME' and 'Add to PATH' checked), then restart Blender"
+            ) from None
+        code = e.returncode
+        if code is not None and code > 0x7FFFFFFF:
+            code -= 0x100000000
+        raise Exception(
+            f"FFDec failed ({ffdec_args[0]}, exit code {code}). "
+            "Check that FFDec and Java are both 64-bit, and enable Debug Info in the "
+            "add-on preferences to see FFDec's output in the system console"
+        ) from None
 
 
 def detect_floor_ids(scene):
@@ -151,15 +211,7 @@ def build_gfx(target_dir, mlo_name, floor_data):
             f"FFDec not found: {ffdec}"
         )
 
-    run_external(
-        [
-            str(ffdec),
-            "-swf2xml",
-            str(temp_swf),
-            str(temp_xml)
-        ],
-        check=True
-    )
+    run_ffdec(ffdec, "-swf2xml", temp_swf, temp_xml)
 
     with open(temp_xml, "r", encoding="utf-8") as f:
         xml = f.read()
@@ -219,15 +271,7 @@ def build_gfx(target_dir, mlo_name, floor_data):
     with open(temp_xml, "w", encoding="utf-8") as f:
         f.write(xml)
 
-    run_external(
-        [
-            str(ffdec),
-            "-xml2swf",
-            str(temp_xml),
-            str(temp_swf)
-        ],
-        check=True
-    )
+    run_ffdec(ffdec, "-xml2swf", temp_xml, temp_swf)
 
     svg_file = target_dir / "1.svg"
 
@@ -236,10 +280,7 @@ def build_gfx(target_dir, mlo_name, floor_data):
         with tempfile.TemporaryDirectory(prefix="minimap_shapes_", dir=target_dir) as shapes_dir:
             for shape_id in {1, *(item[0] for item in floor_data)}:
                 shutil.copy2(target_dir / f"{shape_id}.svg", Path(shapes_dir) / f"{shape_id}.svg")
-            run_external(
-                [str(ffdec), "-importShapes", str(temp_swf), str(temp_swf), shapes_dir],
-                check=True
-            )
+            run_ffdec(ffdec, "-importShapes", temp_swf, temp_swf, shapes_dir)
 
         debug_print("[GFX] Shape imported")
     else:
