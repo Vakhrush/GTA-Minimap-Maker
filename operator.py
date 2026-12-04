@@ -1,31 +1,37 @@
 import bpy
+import locale
 import math
 import os
 import subprocess
 from datetime import datetime
+from functools import partial
 from pathlib import Path
 import shutil
 import re
 import tempfile
+from xml.sax.saxutils import escape
 from .floor_geometry import detect_floor_bounds, set_camera_world_height, set_camera_clipping
-from .camera_geometry import fit_camera, temporary_mlo_visibility
+from .camera_geometry import camera_vertical_range, fit_camera, temporary_mlo_visibility
 from .preferences import map_resolution, background_options
 from .scene_visibility import hide_portal_entities, hide_collisions
 from .svg_outline import outline_path
 
 
-def debug_enabled():
+def debug_enabled(category):
     addon = bpy.context.preferences.addons.get(__package__)
-    return bool(addon and getattr(addon.preferences, 'debug_info', False))
+    return bool(
+        addon and getattr(addon.preferences, "debug_info", False)
+        and getattr(addon.preferences, f"debug_{category}", False)
+    )
 
 
-def debug_print(*args, **kwargs):
-    if debug_enabled():
+def debug_print(category, *args, **kwargs):
+    if debug_enabled(category):
         print(*args, **kwargs)
 
 
-def run_external(*args, **kwargs):
-    if not debug_enabled():
+def run_external(*args, debug_category, **kwargs):
+    if not kwargs.get("capture_output") and not debug_enabled(debug_category):
         kwargs.update(stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     return subprocess.run(*args, **kwargs)
 
@@ -68,25 +74,72 @@ def java_installed(ffdec_dir=None):
     return False
 
 
-def run_ffdec(ffdec, *ffdec_args):
-    """Run ffdec-cli.exe and turn launcher failures into readable errors."""
+def decode_ffdec_output(output):
     try:
-        return run_external([str(ffdec), *map(str, ffdec_args)], check=True)
-    except subprocess.CalledProcessError as e:
-        if not java_installed(Path(ffdec).parent):
-            raise Exception(
-                "Java is not installed. FFDec (JPEXS) needs a 64-bit Java runtime to work. "
-                "Install Java (for example Temurin from https://adoptium.net, with "
-                "'Set JAVA_HOME' and 'Add to PATH' checked), then restart Blender"
-            ) from None
-        code = e.returncode
-        if code is not None and code > 0x7FFFFFFF:
-            code -= 0x100000000
-        raise Exception(
-            f"FFDec failed ({ffdec_args[0]}, exit code {code}). "
-            "Check that FFDec and Java are both 64-bit, and enable Debug Info in the "
-            "add-on preferences to see FFDec's output in the system console"
-        ) from None
+        return output.decode("utf-8")
+    except UnicodeDecodeError:
+        return output.decode(locale.getencoding(), errors="replace")
+
+
+def ffdec_error_detail(output):
+    # FFDec can log Java and XML parsing errors even when it exits with code 0.
+    lines = output.splitlines()
+    for index, line in enumerate(lines):
+        line = line.strip()
+        if line.startswith("[Fatal Error]"):
+            location = line.removeprefix("[Fatal Error]").lstrip(": ")
+            return f"XML parse error at {location}"
+        if line == "File not found." or line.startswith(("Error:", "I/O error ", "Shapes directory does not exist:")):
+            return line
+        if line.startswith("WARNING: Cannot import shape "):
+            return line.removeprefix("WARNING: ")
+
+        exception = re.fullmatch(
+            r'(?:Exception in thread "[^"]+" )?(?:[\w$]+\.)+([\w$]*(?:Exception|Error))(?::\s*(.*))?',
+            line,
+        )
+        if exception:
+            detail = exception[2] or exception[1]
+            if index + 1 < len(lines) and lines[index + 1].strip().startswith("Message:"):
+                message = lines[index + 1].strip().removeprefix("Message:").strip()
+                detail = f"{detail}: {message}"
+            return detail
+    return ""
+
+
+def run_ffdec(ffdec, *ffdec_args):
+    stage = ffdec_args[0]
+    try:
+        result = run_external([str(ffdec), *map(str, ffdec_args)], debug_category="gfx", capture_output=True)
+    except OSError as exc:
+        raise RuntimeError(f"Could not start FFDec ({stage}): {exc}") from exc
+
+    stdout = decode_ffdec_output(result.stdout)
+    stderr = decode_ffdec_output(result.stderr)
+    for output in (stdout, stderr):
+        if output.strip():
+            debug_print("gfx", f"[FFDec {stage}] {output.rstrip()}")
+
+    code = result.returncode
+    if code > 0x7FFFFFFF:
+        code -= 0x100000000
+    detail = ffdec_error_detail(stderr) or ffdec_error_detail(stdout)
+    if code == 0 and not detail:
+        return result
+
+    if not detail:
+        progress_prefixes = ("WARNING:", "INFO:", "Source file opened", "Importing character ", "Writing outfile")
+        detail = next(
+            (
+                line for output in (stderr, stdout) for line in map(str.strip, output.splitlines())
+                if line and line != "SEVERE: null" and not line.startswith(progress_prefixes)
+            ),
+            "",
+        )
+        if not detail and code == -1 and not java_installed(Path(ffdec).parent):
+            detail = "Java runtime was not detected. Check that FFDec can find Java, then restart Blender"
+    detail = detail or "FFDec gave no reason. Enable Debug Info and GFX & FFDec for the full command output"
+    raise RuntimeError(f"FFDec failed ({stage}, exit code {code}): {detail}")
 
 
 def detect_floor_ids(scene):
@@ -120,12 +173,12 @@ def detect_floor_ids(scene):
         scene.mlo_name = archetype.name
 
     rooms = list(archetype.rooms)
-    debug_print(f"[Minimap] MLO: {archetype.name}")
-    debug_print(f"[Minimap] Rooms / FloorIDs: {[(r.name, r.floor_id) for r in rooms]}")
+    debug_print("scene", f"[Minimap] MLO: {archetype.name}")
+    debug_print("scene", f"[Minimap] Rooms / FloorIDs: {[(r.name, r.floor_id) for r in rooms]}")
     if not rooms:
         return [0], "The MLO has no Rooms. Using one default floor; assign Room FloorIDs and refresh again."
     floor_ids = sorted({room.floor_id for room in rooms})
-    debug_print(f"[Minimap] Detected FloorIDs: {floor_ids}")
+    debug_print("scene", f"[Minimap] Detected FloorIDs: {floor_ids}")
     if any(floor_id < -1 or floor_id > 3 for floor_id in floor_ids):
         return [0], "Room FloorIDs outside -1..3 are not supported by the current GFX template. Using one default floor."
     return floor_ids, None
@@ -146,10 +199,27 @@ def active_floor_cameras(scene):
     used = {camera.name for _, camera, _, _ in cameras}
     unused = sorted(obj.name for obj in scene.objects
                     if obj.type == 'CAMERA' and obj.name.startswith('MinimapCam_') and obj.name not in used)
-    debug_print(f"[Minimap] Active FloorIDs: {floor_ids}")
-    debug_print(f"[Minimap] Used cameras: {[camera.name for _, camera, _, _ in cameras]}")
-    debug_print(f"[Minimap] Unused cameras: {unused}")
+    debug_print("scene", f"[Minimap] Active FloorIDs: {floor_ids}")
+    debug_print("scene", f"[Minimap] Used cameras: {[camera.name for _, camera, _, _ in cameras]}")
+    debug_print("scene", f"[Minimap] Unused cameras: {unused}")
     return cameras
+
+
+def camera_setup_message(floor_id, camera, floor_bounds):
+    floor_z = f"[{floor_bounds[0]:.4f}, {floor_bounds[1]:.4f}]" if floor_bounds is not None else "not detected"
+    try:
+        lower, upper = camera_vertical_range(camera)
+        visible_z = f"[{lower:.4f}, {upper:.4f}]"
+    except ValueError:
+        visible_z = "unavailable"
+    x, y, z = camera.matrix_world.translation
+    data = camera.data
+    return (
+        f"[Camera Setup] FloorID {floor_id} ({camera.name}): floor Z={floor_z}, visible Z={visible_z}, "
+        f"position=({x:.4f}, {y:.4f}, {z:.4f}), clip=[{data.clip_start:.4f}, {data.clip_end:.4f}], "
+        f"orthographic_scale={data.ortho_scale:.4f}"
+    )
+
 
 def joaat(text):
     text = text.lower()
@@ -175,53 +245,10 @@ def joaat(text):
 
     return h
 
-def build_gfx(target_dir, mlo_name, floor_data):
-    temp_swf = target_dir / "intEXAMPLE.swf"
-    temp_xml = target_dir / "intEXAMPLE.xml"
-
-    for f in (temp_swf, temp_xml):
-        try:
-            if f.exists():
-                f.unlink()
-                debug_print(f"[GFX] Removed old temp: {f}")
-        except Exception as e:
-            debug_print(f"[GFX] Cannot remove {f}: {e}")
-
-    hash_value = joaat(mlo_name)
-
-    addon_dir = Path(__file__).parent
-
-    template_gfx = Path(__file__).parent / "intEXAMPLE.gfx"
-
-    temp_swf = target_dir / "intEXAMPLE.swf"
-    temp_xml = target_dir / "intEXAMPLE.xml"
-
-    final_gfx = target_dir / f"int{hash_value}.gfx"
-
-    prefs = bpy.context.preferences.addons[__package__].preferences
-
-    ffdec = Path(
-        bpy.path.abspath(prefs.jpexs_path)
-    ) / "ffdec-cli.exe"
-
-    shutil.copy2(template_gfx, temp_swf)
-
-    if not ffdec.exists():
-        raise Exception(
-            f"FFDec not found: {ffdec}"
-        )
-
-    run_ffdec(ffdec, "-swf2xml", temp_swf, temp_xml)
-
-    with open(temp_xml, "r", encoding="utf-8") as f:
-        xml = f.read()
-
+def update_gfx_xml(xml, mlo_name, hash_value, floor_data, author):
     xml = xml.replace("col_name", mlo_name)
     xml = xml.replace("EXAMPLE", str(hash_value))
     mlo_col = bpy.data.objects.get(mlo_name) if mlo_name else None
-    author = getattr(prefs, 'author', '').strip()
-    if author:
-        xml = xml.replace("Bigbigdog", author)
 
     modify_date = datetime.utcnow().strftime("%Y-%m-%dT%H:%M:%SZ")
     xml = xml.replace("2014-10-29T17:03:43Z", modify_date)
@@ -265,36 +292,94 @@ def build_gfx(target_dir, mlo_name, floor_data):
             flags=re.DOTALL
         )
 
-        debug_print(f"[GFX] translate = ({move_x}, {move_y})")
-        debug_print(f"[GFX] scale = {scale:.8f}")
+        debug_print("gfx", f"[GFX] translate = ({move_x}, {move_y})")
+        debug_print("gfx", f"[GFX] scale = {scale:.8f}")
 
-    with open(temp_xml, "w", encoding="utf-8") as f:
-        f.write(xml)
+    if author:
+        # FFDec stores the XMP document inside an XML attribute. Character
+        # references also preserve backslashes through FFDec's string decoding.
+        publisher = escape(
+            author,
+            {'"': "&quot;", "'": "&apos;", "\\": "&#92;", "\t": "&#9;", "\n": "&#10;", "\r": "&#13;"},
+        )
+        xml = xml.replace(
+            "&lt;dc:publisher&gt;Bigbigdog&lt;/dc:publisher&gt;",
+            f"&lt;dc:publisher&gt;{escape(publisher)}&lt;/dc:publisher&gt;",
+            1,
+        )
 
-    run_ffdec(ffdec, "-xml2swf", temp_xml, temp_swf)
+    return xml
 
-    svg_file = target_dir / "1.svg"
 
-    if svg_file.exists():
-        # Import only this refresh's floors, not SVGs left by older exports.
-        with tempfile.TemporaryDirectory(prefix="minimap_shapes_", dir=target_dir) as shapes_dir:
-            for shape_id in {1, *(item[0] for item in floor_data)}:
-                shutil.copy2(target_dir / f"{shape_id}.svg", Path(shapes_dir) / f"{shape_id}.svg")
-            run_ffdec(ffdec, "-importShapes", temp_swf, temp_swf, shapes_dir)
+def verify_ffdec_shape_import(result, shape_ids):
+    count = re.search(rb"^(\d+) shapes successfully imported\r?$", result.stdout, re.MULTILINE)
+    if count is None:
+        raise RuntimeError("FFDec did not report the -importShapes result. Enable Debug Info and GFX & FFDec for details")
 
-        debug_print("[GFX] Shape imported")
-    else:
-        raise Exception(f"SVG not found: {svg_file}")
+    reported_files = set(result.stdout.splitlines())
+    missing_files = [
+        f"{shape_id}.svg" for shape_id in sorted(shape_ids)
+        if f"Importing character {shape_id} from file {shape_id}.svg".encode("ascii") not in reported_files
+    ]
+    imported_count = int(count[1])
+    if imported_count != len(shape_ids):
+        detail = f"FFDec imported {imported_count} of {len(shape_ids)} expected SVG shapes"
+        if missing_files:
+            detail += f". No import confirmation for {', '.join(missing_files)}"
+        raise RuntimeError(detail)
+    if missing_files:
+        raise RuntimeError(f"FFDec did not confirm importing {', '.join(missing_files)}")
 
-    if final_gfx.exists():
-        final_gfx.unlink()
 
-    temp_swf.rename(final_gfx)
+def build_gfx(target_dir, mlo_name, floor_data):
+    prefs = bpy.context.preferences.addons[__package__].preferences
+    author = getattr(prefs, 'author', '')
+    if re.search(r"[\x00-\x08\x0b\x0c\x0e-\x1f\ud800-\udfff\ufffe\uffff]", author):
+        raise ValueError(
+            "Author contains a character that XML does not support. "
+            "Edit the Author field in the add-on preferences"
+        )
+    author = author.strip()
 
-    if temp_xml.exists():
-        temp_xml.unlink()
+    ffdec = Path(bpy.path.abspath(prefs.jpexs_path)) / "ffdec-cli.exe"
+    if not ffdec.is_file():
+        raise FileNotFoundError(f"FFDec not found: {ffdec}")
 
-    debug_print(f"[GFX] Created: {final_gfx}")
+    hash_value = joaat(mlo_name)
+    template_gfx = Path(__file__).parent / "intEXAMPLE.gfx"
+    final_gfx = target_dir / f"int{hash_value}.gfx"
+    shape_ids = {1, *(item[0] for item in floor_data)}
+
+    with tempfile.TemporaryDirectory(prefix="minimap_gfx_", dir=target_dir, ignore_cleanup_errors=True) as temp:
+        work_dir = Path(temp)
+        temp_xml = work_dir / "template.xml"
+        temp_swf = work_dir / "template.swf"
+        staged_gfx = work_dir / "result.gfx"
+        shapes_dir = work_dir / "shapes"
+        shapes_dir.mkdir()
+        # Stage only the SVGs for this export, including the background slot.
+        for shape_id in sorted(shape_ids):
+            filename = f"{shape_id}.svg"
+            shutil.copy2(target_dir / filename, shapes_dir / filename)
+
+        run_ffdec(ffdec, "-swf2xml", template_gfx, temp_xml)
+        xml = update_gfx_xml(temp_xml.read_text(encoding="utf-8"), mlo_name, hash_value, floor_data, author)
+        temp_xml.write_text(xml, encoding="utf-8")
+        run_ffdec(ffdec, "-xml2swf", temp_xml, temp_swf)
+        result = run_ffdec(ffdec, "-importShapes", temp_swf, staged_gfx, shapes_dir)
+        verify_ffdec_shape_import(result, shape_ids)
+
+        if not staged_gfx.is_file():
+            raise RuntimeError("FFDec did not write the output GFX file")
+        with staged_gfx.open("rb") as stream:
+            header = stream.read(8)
+        # The bundled template is uncompressed, so its GFX length is the file size.
+        if len(header) != 8 or header[:3] != b"GFX" or int.from_bytes(header[4:], "little") != staged_gfx.stat().st_size:
+            raise RuntimeError("FFDec produced an invalid or incomplete GFX file")
+
+        staged_gfx.replace(final_gfx)
+    debug_print("gfx", f"[GFX] Created: {final_gfx}")
+
 
 def _clamp_color_tuple(col, length=4):
     """Ensure color tuple components are within 0.0-1.0 and return requested length."""
@@ -340,7 +425,7 @@ def _save_potrace_ready(png_path, out_path, bg_color):
     - is_background: if True, pixels that are visible become black (background layer)
     """
     try:
-        debug_print(f"[Potrace] _save_potrace_ready start: png_path={png_path}, out_path={out_path}")
+        debug_print("svg", f"[Potrace] _save_potrace_ready start: png_path={png_path}, out_path={out_path}")
         img = None
         fp = str(png_path)
         # remove existing loaded image if any
@@ -354,11 +439,11 @@ def _save_potrace_ready(png_path, out_path, bg_color):
 
         if img is None:
             try:
-                debug_print(f"[Potrace] loading image: {fp}")
+                debug_print("svg", f"[Potrace] loading image: {fp}")
                 img = bpy.data.images.load(fp)
-                debug_print(f"[Potrace] image loaded: {fp}")
+                debug_print("svg", f"[Potrace] image loaded: {fp}")
             except Exception as e:
-                debug_print(f"[Potrace] image load error: {e}")
+                debug_print("svg", f"[Potrace] image load error: {e}")
                 return False
 
         width = img.size[0]
@@ -419,11 +504,11 @@ def _save_potrace_ready(png_path, out_path, bg_color):
         try:
             if img is not None:
                 bpy.data.images.remove(img)
-                debug_print(f"[Potrace] removed loaded image: {fp}")
+                debug_print("svg", f"[Potrace] removed loaded image: {fp}")
         except Exception as e:
-            debug_print(f"Potrace export error: {e}")
+            debug_print("svg", f"[Potrace] Export error: {e}")
 
-        debug_print(f"[Potrace] _save_potrace_ready end: out_path={out_path}")
+        debug_print("svg", f"[Potrace] _save_potrace_ready end: out_path={out_path}")
 
         return True
     except Exception:
@@ -432,18 +517,18 @@ def _save_potrace_ready(png_path, out_path, bg_color):
 
 def export_potrace_ready_files(target_dir, layer_names, bg_color):
     """Export Potrace-ready PBM files for Potrace."""
-    debug_print(f"[Potrace] export_potrace_ready_files called with target_dir={target_dir}")
+    debug_print("svg", f"[Potrace] export_potrace_ready_files called with target_dir={target_dir}")
 
     results = {}
 
     for name in layer_names:
         try:
-            debug_print(f"[Potrace] start export for layer: {name}")
+            debug_print("svg", f"[Potrace] start export for layer: {name}")
 
             png_fp = target_dir / f"{name}.png"
             out_fp = target_dir / f"{name}.pbm"
 
-            debug_print(f"[Potrace] Potrace output path: {out_fp}")
+            debug_print("svg", f"[Potrace] Potrace output path: {out_fp}")
 
             is_bg = (name.lower() == "background")
 
@@ -455,10 +540,10 @@ def export_potrace_ready_files(target_dir, layer_names, bg_color):
 
             results[name] = ok
 
-            debug_print(f"[Potrace] export result for {name}: {ok}")
+            debug_print("svg", f"[Potrace] export result for {name}: {ok}")
 
         except Exception as e:
-            debug_print(f"Potrace export error: {e}")
+            debug_print("svg", f"[Potrace] Export error: {e}")
             results[name] = False
 
     return results
@@ -479,14 +564,15 @@ def run_potrace(pbm_path, svg_path):
                 "-o",
                 str(svg_path)
             ],
+            debug_category="svg",
             check=True
         )
 
-        debug_print(f"[Potrace] SVG created: {svg_path}")
+        debug_print("svg", f"[Potrace] SVG created: {svg_path}")
         return True
 
     except Exception as e:
-        debug_print(f"[Potrace] Error: {e}")
+        debug_print("svg", f"[Potrace] Error: {e}")
         return False
 
 
@@ -523,10 +609,10 @@ def recolor_svg(svg_path, color):
         with open(svg_path, "w", encoding="utf-8") as f:
             f.write(content)
 
-        debug_print(f"[SVG] Recolored: {svg_path} -> {hex_color}")
+        debug_print("svg", f"[SVG] Recolored: {svg_path} -> {hex_color}")
 
     except Exception as e:
-        debug_print(f"[SVG] Recolor error: {e}")
+        debug_print("svg", f"[SVG] Recolor error: {e}")
 
 
 def merge_svg_layers(svg_files, output_svg):
@@ -569,10 +655,10 @@ viewBox="{viewbox}">
 
             f.write("</svg>\n")
 
-        debug_print(f"[SVG] Merged: {output_svg}")
+        debug_print("svg", f"[SVG] Merged: {output_svg}")
 
     except Exception as e:
-        debug_print(f"[SVG] Merge error: {e}")
+        debug_print("svg", f"[SVG] Merge error: {e}")
 
 
 def add_shell_walls(shell_svg, walls_svg, thickness, color):
@@ -600,7 +686,7 @@ def add_shell_walls(shell_svg, walls_svg, thickness, color):
     content = walls_svg.read_text(encoding='utf-8')
     content = content.replace('</svg>', ''.join(additions) + '</svg>')
     walls_svg.write_text(content, encoding='utf-8')
-    debug_print(f'[SVG] Added filled shell walls: {walls_svg}')
+    debug_print("svg", f'[SVG] Added filled shell walls: {walls_svg}')
 
 
 def object_is_sollumz(obj):
@@ -693,13 +779,16 @@ class GTAMINIMAP_OT_prepare_scene(bpy.types.Operator):
         context.scene.render.resolution_y = shot_res
 
         height_warnings = []
+        floor_bounds = {}
+        log_scene = partial(debug_print, "scene")
+        log_floor_detection = partial(debug_print, "floor_detection")
         if not warning:
             context.view_layer.update()
             try:
-                with temporary_mlo_visibility(context, debug_print):
-                    bounds, height_warnings = detect_floor_bounds(
-                        context, floor_ids, debug_print, getattr(prefs, 'camera_height_offset', 10.0))
-                for floor_id, (lower, upper) in bounds.items():
+                with temporary_mlo_visibility(context, log_scene):
+                    floor_bounds, height_warnings = detect_floor_bounds(
+                        context, floor_ids, log_floor_detection, getattr(prefs, 'camera_height_offset', 10.0))
+                for floor_id, (lower, upper) in floor_bounds.items():
                     camera = context.scene.objects.get(floor_camera_name(floor_id))
                     if camera is None or camera.type != 'CAMERA':
                         height_warnings.append(f"FloorID {floor_id}: minimap camera not found. Height unchanged.")
@@ -710,17 +799,15 @@ class GTAMINIMAP_OT_prepare_scene(bpy.types.Operator):
                     except (ValueError, RuntimeError) as exc:
                         height_warnings.append(f"FloorID {floor_id}: camera height unchanged: {exc}.")
                         continue
-                    debug_print(f"[Minimap heights] FloorID {floor_id}: lower={lower:.4f}, "
-                                f"upper={upper:.4f}, camera Z={camera_z:.4f}")
                     context.view_layer.update()
                     try:
-                        set_camera_clipping(camera, lower, upper, debug_print,
+                        set_camera_clipping(camera, lower, upper,
                                             margin=getattr(prefs, 'camera_clipping_margin', 1.0))
                     except (ValueError, RuntimeError) as exc:
                         height_warnings.append(f"FloorID {floor_id}: camera clipping unchanged: {exc}.")
             except Exception as exc:
                 height_warnings.append("Automatic camera height setup could not be completed. Check the MLO collision mesh.")
-                debug_print(f"[Minimap heights] Analysis error: {exc}")
+                log_floor_detection(f"[Minimap heights] Analysis error: {exc}")
             # Center and fit independently using each camera's actual clipping range,
             # including a retained/manual range if height detection was unavailable.
             context.view_layer.update()
@@ -729,11 +816,10 @@ class GTAMINIMAP_OT_prepare_scene(bpy.types.Operator):
                 if camera is None or camera.type != 'CAMERA':
                     continue
                 try:
-                    fit_camera(context, camera, debug_print, margin=getattr(prefs, 'ortho_scale_margin', 1.0))
+                    fit_camera(context, camera, margin=getattr(prefs, 'ortho_scale_margin', 1.0))
                     context.view_layer.update()
                 except Exception as exc:
                     height_warnings.append(f"FloorID {floor_id}: camera X/Y and scale unchanged: {exc}.")
-                    debug_print(f"[Minimap centering] Camera: {camera.name}; error: {exc}")
             for message in height_warnings:
                 self.report({'WARNING'}, f"Number of floors: {len(floor_ids)}. {message}")
 
@@ -894,18 +980,22 @@ class GTAMINIMAP_OT_prepare_scene(bpy.types.Operator):
                             except Exception:
                                 continue
 
-        active_floor_cameras(context.scene)
+        cameras = active_floor_cameras(context.scene)
+        if debug_enabled("camera"):
+            context.view_layer.update()
+            for floor_id, camera, _, _ in cameras:
+                debug_print("camera", camera_setup_message(floor_id, camera, floor_bounds.get(floor_id)))
         if not warning and not height_warnings:
             self.report({'INFO'}, f'Number of floors: {len(floor_ids)}')
         if getattr(prefs, 'hide_doors', True):
             try:
-                for message in hide_portal_entities(context, debug_print):
+                for message in hide_portal_entities(context, log_scene):
                     self.report({'WARNING'}, message)
             except Exception as exc:
                 self.report({'WARNING'}, f'Doors could not be hidden: {exc}')
         # Must remain the last scene operation, after camera fitting and doors.
         if getattr(prefs, 'auto_hide_collisions', True):
-            message = hide_collisions(debug_print)
+            message = hide_collisions(log_scene)
             if message:
                 self.report({'WARNING'}, message)
         return {'FINISHED'}
@@ -1102,7 +1192,7 @@ class GTAMINIMAP_OT_make_shot(bpy.types.Operator):
 
                 def render_layer(filename_path, visible_objs, transparent=True, opaque_bg=False, bg_override=None):
                     scene.render.filepath = str(filename_path)
-                    debug_print(f"[Render] render_layer start: {filename_path}, transparent={transparent}, bg_override={bg_override}")
+                    debug_print("render", f"[Render] render_layer start: {filename_path}, transparent={transparent}, bg_override={bg_override}")
                     try:
                         if transparent:
                             scene.render.image_settings.color_mode = 'RGBA'
@@ -1159,14 +1249,14 @@ class GTAMINIMAP_OT_make_shot(bpy.types.Operator):
                         pass
 
                     try:
-                        debug_print(f"[Render] performing OpenGL render to {filename_path}")
+                        debug_print("render", f"[Render] performing OpenGL render to {filename_path}")
                         if render_ctx is not None:
                             with render_ctx:
                                 bpy.ops.render.opengl(write_still=True)
                         else:
                             override = {'window': context.window, 'screen': context.screen, 'area': area_for_render, 'region': region, 'scene': scene}
                             bpy.ops.render.opengl(override, write_still=True)
-                        debug_print(f"[Render] OpenGL render complete for {filename_path}")
+                        debug_print("render", f"[Render] OpenGL render complete for {filename_path}")
                     except Exception:
                         raise
                     finally:
@@ -1183,7 +1273,7 @@ class GTAMINIMAP_OT_make_shot(bpy.types.Operator):
 
                     try:
                         if transparent and filename_path is not None:
-                            debug_print(f"[Render] post-process start for {filename_path}")
+                            debug_print("render", f"[Render] post-process start for {filename_path}")
                             try:
                                 if filename_path.name.lower() != 'background.png':
                                     try:
@@ -1242,14 +1332,14 @@ class GTAMINIMAP_OT_make_shot(bpy.types.Operator):
                                         try:
                                             if img is not None:
                                                 bpy.data.images.remove(img)
-                                                debug_print(f"[Render] removed loaded image after postprocess: {fp_str}")
+                                                debug_print("render", f"[Render] removed loaded image after postprocess: {fp_str}")
                                         except Exception:
                                             pass
                                     except Exception:
                                         pass
                             except Exception:
                                 pass
-                            debug_print(f"[Render] post-process end for {filename_path}")
+                            debug_print("render", f"[Render] post-process end for {filename_path}")
                     except Exception:
                         pass
 
@@ -1293,7 +1383,7 @@ class GTAMINIMAP_OT_make_shot(bpy.types.Operator):
                 except Exception:
                     pass
 
-                self.report({'INFO'}, "Layered PNG export completed.")
+                debug_print("render", "[Render] Layered PNG export completed.")
 
                 try:
                     layer_names = (['background'] if fill_background else []) + ['shell', 'entity', 'walls', 'custom']
@@ -1371,10 +1461,10 @@ class GTAMINIMAP_OT_make_shot(bpy.types.Operator):
 
                             if svg_fp.exists():
                                 svg_fp.unlink()
-                                debug_print(f"[Cleanup] Removed: {svg_fp}")
+                                debug_print("svg", f"[Cleanup] Removed: {svg_fp}")
 
                         except Exception as e:
-                            debug_print(f"[Cleanup] SVG remove error: {e}")
+                            debug_print("svg", f"[Cleanup] SVG remove error: {e}")
 
                 except Exception as e:
                     self.report({'ERROR'}, f'SVG export failed: {e}')
@@ -1419,7 +1509,7 @@ class GTAMINIMAP_OT_make_shot(bpy.types.Operator):
                     out_path.unlink(missing_ok=True)
                 except OSError as exc:
                     self.report({'WARNING'}, f'Could not remove old preview {out_path.name}: {exc}')
-                self.report({'INFO'}, f"Minimap SVG saved to: {final_svg}")
+                debug_print("svg", f"[SVG] Minimap SVG saved to: {final_svg}")
             else:
                 self.report({'ERROR'}, f"Minimap export did not produce file: {final_svg}")
                 return {'CANCELLED'}
@@ -1584,21 +1674,25 @@ class GTAMINIMAP_OT_make_shot(bpy.types.Operator):
 
             floor_data.append((character_id, cam_obj.data.ortho_scale, cam_obj))
 
-        try:
-            if mlo_name and floor_data:
+        svg_to_remove = []
+        if mlo_name and floor_data:
+            try:
                 build_gfx(target_dir, mlo_name, floor_data)
-                if not getattr(prefs, 'keep_source_svg', True):
-                    for _, _, svg_index, _ in floor_cameras:
-                        (target_dir / f'{svg_index}.svg').unlink(missing_ok=True)
+            except Exception as e:
+                detail = str(e).rstrip(".")
+                self.report({'ERROR'}, f'GFX export failed: {detail}. Source SVG files were retained.')
+                return {'CANCELLED'}
+            if not getattr(prefs, 'keep_source_svg', True):
+                svg_to_remove.extend(svg_index for _, _, svg_index, _ in floor_cameras)
 
-            if not getattr(context.scene, 'has_basement', False):
-                temp_svg = target_dir / "1.svg"
-                if temp_svg.exists():
-                    temp_svg.unlink()
-
-        except Exception as e:
-            self.report({'ERROR'}, f'GFX export failed: {e}. Source SVG files were retained when possible.')
-            return {'CANCELLED'}
+        if not scene.has_basement:
+            svg_to_remove.append(1)
+        for svg_index in svg_to_remove:
+            svg_path = target_dir / f'{svg_index}.svg'
+            try:
+                svg_path.unlink(missing_ok=True)
+            except OSError as exc:
+                self.report({'WARNING'}, f'Could not remove {svg_path.name}: {exc}')
 
         return result
 
@@ -1720,8 +1814,7 @@ class GTAMINIMAP_OT_apply_color_selected(bpy.types.Operator):
         for obj in mesh_objs:
             try:
                 c = _clamp_color_tuple(color, length=4)
-                debug_print("CUSTOM PREF:", color)
-                debug_print("AFTER CLAMP:", c)
+                debug_print("render", f"[Render] Custom paint for {obj.name}: input={color}, applied={c}")
                 obj.color = (c[0], c[1], c[2], c[3])
             except Exception:
                 pass
