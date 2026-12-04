@@ -1,10 +1,10 @@
 bl_info = {
     "name": "GTA Minimap Maker",
     "author": "Bigbigdog",
-    "version": (1, 3),
-    "blender": (5, 2, 0),
+    "version": (1, 3, 1),
+    "blender": (5, 3, 0),
     "location": "View3D > Sidebar > GTA Tools",
-    "description": "Create GTA V minimaps using Sollumz 2.9.0.",
+    "description": "Create GTA V minimaps using Sollumz 2.9.1.",
     "warning": "",
     "wiki_url": "https://github.com/Vakhrush/GTA-Minimap-Maker/",
     "category": "3D View",
