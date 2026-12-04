@@ -82,9 +82,27 @@ class GTAMINIMAP_Preferences(bpy.types.AddonPreferences):
 
     debug_info: bpy.props.BoolProperty(
         name="Debug Info",
-        description="Print minimap diagnostics and external tool output to the console",
+        description="Print the selected minimap diagnostics to the system console",
         default=False
     )
+    debug_scene: bpy.props.BoolProperty(
+        name="Scene & Floor IDs", default=True,
+        description="Log the MLO, rooms, FloorIDs, camera selection and visibility changes")
+    debug_camera: bpy.props.BoolProperty(
+        name="Camera Setup", default=True,
+        description="Log one summary per floor with camera position, clipping and orthographic scale")
+    debug_floor_detection: bpy.props.BoolProperty(
+        name="Floor Detection Details", default=False,
+        description="Log collision surfaces, floor and ceiling candidates, and how floor limits were chosen")
+    debug_render: bpy.props.BoolProperty(
+        name="Render Layers", default=False,
+        description="Log layer renders, PNG processing and custom paint colors")
+    debug_svg: bpy.props.BoolProperty(
+        name="Potrace & SVG", default=False,
+        description="Log mask preparation, Potrace output, SVG processing and intermediate files")
+    debug_gfx: bpy.props.BoolProperty(
+        name="GFX & FFDec", default=True,
+        description="Log GFX placement, FFDec output and the saved GFX path")
 
     output_path: bpy.props.StringProperty(
         name="Output Path",
@@ -234,6 +252,14 @@ class GTAMINIMAP_Preferences(bpy.types.AddonPreferences):
         layout.prop(self, 'hide_doors')
         layout.prop(self, 'keep_source_svg')
         layout.prop(self, 'debug_info')
+        if self.debug_info:
+            debug_options = layout.box().column(align=True)
+            debug_options.prop(self, 'debug_scene')
+            debug_options.prop(self, 'debug_camera')
+            debug_options.prop(self, 'debug_floor_detection')
+            debug_options.prop(self, 'debug_render')
+            debug_options.prop(self, 'debug_svg')
+            debug_options.prop(self, 'debug_gfx')
 
 
 

@@ -260,7 +260,7 @@ def set_camera_world_height(camera, height):
     camera.location = target - camera.delta_location
 
 
-def set_camera_clipping(camera, lower, upper, debug, margin=1.0):
+def set_camera_clipping(camera, lower, upper, debug=None, margin=1.0):
     """Clip from the actual camera position to the configured margin below its floor.
 
     Blender's orthographic camera looks along local -Z; clip distances start at
@@ -286,6 +286,7 @@ def set_camera_clipping(camera, lower, upper, debug, margin=1.0):
         raise ValueError('the calculated clipping range is outside camera limits')
     camera.data.clip_start = clip_start
     camera.data.clip_end = clip_end
-    debug(f"[Minimap clipping] Camera: {camera.name}; floor height={height:.4f}, camera Z={camera_z:.4f}, "
-          f"clip_start={clip_start:.4f}, clip_end={clip_end:.4f}, "
-          f"visible Z=[{camera_z - clip_end:.4f}, {camera_z - clip_start:.4f}]")
+    if debug is not None:
+        debug(f"[Minimap clipping] Camera: {camera.name}; floor height={height:.4f}, camera Z={camera_z:.4f}, "
+              f"clip_start={clip_start:.4f}, clip_end={clip_end:.4f}, "
+              f"visible Z=[{camera_z - clip_end:.4f}, {camera_z - clip_start:.4f}]")

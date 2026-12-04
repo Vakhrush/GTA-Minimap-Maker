@@ -5,7 +5,7 @@ from contextlib import contextmanager
 
 
 @contextmanager
-def temporary_mlo_visibility(context, debug):
+def temporary_mlo_visibility(context, debug=None):
     """Reveal a hidden MLO hierarchy for measurement and restore every changed flag."""
     name = context.scene.mlo_name.strip()
     root = context.scene.objects.get(name) if name else None
@@ -42,7 +42,8 @@ def temporary_mlo_visibility(context, debug):
                 obj.hide_viewport = False
             obj.hide_set(False, view_layer=context.view_layer)
         context.view_layer.update()
-        debug(f"[Minimap framing] Temporarily showing MLO hierarchy: {root.name}")
+        if debug is not None:
+            debug(f"[Minimap framing] Temporarily showing MLO hierarchy: {root.name}")
         yield
     finally:
         for obj, hidden in local_hidden:
@@ -50,7 +51,8 @@ def temporary_mlo_visibility(context, debug):
         for owner, prop, value in reversed(changes):
             setattr(owner, prop, value)
         context.view_layer.update()
-        debug(f"[Minimap framing] Restored MLO visibility: {root.name}")
+        if debug is not None:
+            debug(f"[Minimap framing] Restored MLO visibility: {root.name}")
 
 
 def clip_polygon_z(vertices, plane_z, keep_above):
@@ -130,8 +132,9 @@ def visible_geometry_bounds(context, camera, debug):
     if not sources:
         raise ValueError('no visible MLO geometry intersects the camera clipping range')
     bounds = (minimum_x, maximum_x, minimum_y, maximum_y)
-    debug(f"[Minimap centering] Camera: {camera.name}; visible Z=[{lower:.4f}, {upper:.4f}]; "
-          f"XY bounds={bounds}; meshes/triangles={sources}")
+    if debug is not None:
+        debug(f"[Minimap centering] Camera: {camera.name}; visible Z=[{lower:.4f}, {upper:.4f}]; "
+              f"XY bounds={bounds}; meshes/triangles={sources}")
     return bounds
 
 
@@ -147,14 +150,16 @@ def center_camera(context, camera, debug, bounds=None):
     target = camera.matrix_world.translation.copy()
     target.x = (minimum_x + maximum_x) / 2
     target.y = (minimum_y + maximum_y) / 2
-    debug_position = tuple(target)
+    if debug is not None:
+        debug_position = tuple(target)
     if camera.parent is not None:
         target = (camera.parent.matrix_world @ camera.matrix_parent_inverse).inverted() @ target
     camera.location = target - camera.delta_location
-    debug(f"[Minimap centering] Camera: {camera.name}; world position={debug_position}")
+    if debug is not None:
+        debug(f"[Minimap centering] Camera: {camera.name}; world position={debug_position}")
 
 
-def fit_camera(context, camera, debug, margin=1.0):
+def fit_camera(context, camera, debug=None, margin=1.0):
     """Center and size from the same clipped geometry, with a percentage margin."""
     old_location = camera.location.copy()
     old_scale = camera.data.ortho_scale
@@ -184,9 +189,10 @@ def fit_camera(context, camera, debug, margin=1.0):
                 raise ValueError('the calculated orthographic scale is outside camera limits')
             center_camera(context, camera, debug, bounds=bounds)
             camera.data.ortho_scale = scale
-            debug(f"[Minimap scale] Camera: {camera.name}; width={width:.4f}, height={height:.4f}, "
-                  f"frame aspect={unit_width / unit_height:.6f}, calculated={calculated:.4f}, "
-                  f"orthographic_scale={scale:.4f} ({margin:g}% margin)")
+            if debug is not None:
+                debug(f"[Minimap scale] Camera: {camera.name}; width={width:.4f}, height={height:.4f}, "
+                      f"frame aspect={unit_width / unit_height:.6f}, calculated={calculated:.4f}, "
+                      f"orthographic_scale={scale:.4f} ({margin:g}% margin)")
     except Exception:
         camera.location = old_location
         camera.data.ortho_scale = old_scale

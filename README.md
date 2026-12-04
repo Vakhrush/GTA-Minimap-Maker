@@ -136,7 +136,18 @@ Enabled by default. Keeps the numbered floor SVG files alongside the GFX. Disabl
 
 ### Debug Info
 
-Enable it to print detailed diagnostics and external tool output to the console, including FloorIDs, camera setup, used and unused cameras, and export steps. Warnings and status notifications can still appear when debug output is disabled.
+Enable **Debug Info** and select the categories to write to the Blender system console.
+
+| Category | Default | Output |
+| --- | --- | --- |
+| Scene & Floor IDs | On | MLO, rooms, floor IDs, cameras and visibility changes |
+| Camera Setup | On | One summary per floor with Z ranges, position, clipping and orthographic scale |
+| Floor Detection Details | Off | Collision surfaces, floor and ceiling candidates, and how floor limits were chosen |
+| Render Layers | Off | Layer renders, PNG post-processing and custom paint colors |
+| Potrace & SVG | Off | PBM masks, Potrace output, SVG processing and intermediate files |
+| GFX & FFDec | On | GFX placement, FFDec output and the saved file path |
+
+Blender saves the category choices in the add-on preferences. Add-on warnings and export errors appear at any debug setting. Blender's own render and operator logs follow Blender's console settings.
 
 ---
 
