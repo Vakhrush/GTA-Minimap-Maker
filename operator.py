@@ -333,6 +333,29 @@ def verify_ffdec_shape_import(result, shape_ids):
         raise RuntimeError(f"FFDec did not confirm importing {', '.join(missing_files)}")
 
 
+def ffdec_path(prefs):
+    folder = getattr(prefs, 'jpexs_path', '')
+    if not folder.strip():
+        raise ValueError('Set JPEXS Folder in the add-on preferences to the folder containing ffdec-cli.exe.')
+    executable = Path(bpy.path.abspath(folder)) / 'ffdec-cli.exe'
+    if not executable.is_file():
+        raise FileNotFoundError(f'FFDec was not found at {executable}. Check JPEXS Folder in the add-on preferences.')
+    return executable
+
+
+def export_directory(prefs):
+    configured_path = getattr(prefs, 'output_path', '')
+    blend_path = Path(bpy.data.filepath) if bpy.data.filepath else None
+    if configured_path.strip():
+        directory = Path(bpy.path.abspath(configured_path))
+        if not directory.is_dir():
+            raise NotADirectoryError(f'Output Path is not an existing folder ({directory}). Check the add-on preferences.')
+    else:
+        directory = blend_path.parent if blend_path else Path.cwd()
+    blend_name = blend_path.stem if blend_path else 'Untitled'
+    return directory.resolve() / f'Minimap_{blend_name}'
+
+
 def build_gfx(target_dir, mlo_name, floor_data, *, output_dir=None):
     prefs = bpy.context.preferences.addons[__package__].preferences
     author = getattr(prefs, 'author', '')
@@ -343,9 +366,7 @@ def build_gfx(target_dir, mlo_name, floor_data, *, output_dir=None):
         )
     author = author.strip()
 
-    ffdec = Path(bpy.path.abspath(prefs.jpexs_path)) / "ffdec-cli.exe"
-    if not ffdec.is_file():
-        raise FileNotFoundError(f"FFDec not found: {ffdec}")
+    ffdec = ffdec_path(prefs)
 
     hash_value = joaat(mlo_name)
     template_gfx = Path(__file__).parent / "intEXAMPLE.gfx"
@@ -790,12 +811,6 @@ class GTAMINIMAP_OT_make_shot(bpy.types.Operator):
 
     def export_floor(self, context, prefs, work_dir, viewport, svg_index, background_slot):
         scene = context.scene
-        camera = scene.camera
-        if abs(camera.data.shift_x) > 1e-6 or abs(camera.data.shift_y) > 1e-6:
-            raise ValueError("Set Camera Shift X and Y to zero.")
-        if any(abs(angle) > 1e-6 for angle in camera.rotation_euler):
-            raise ValueError("Restore the minimap camera's original rotation.")
-
         space = viewport[2]
         fill_background, shell_background = background_options(prefs)
         bg_color = _clamp_color_tuple(getattr(prefs, 'background_color', (66.0/255.0,) * 3))
@@ -875,12 +890,27 @@ class GTAMINIMAP_OT_make_shot(bpy.types.Operator):
         prefs = addon.preferences if addon else None
         floor_cameras = active_floor_cameras(scene)
         expected_ids = list(scene.get('_gtaminimap_floor_ids', [0]))
-        if not floor_cameras or len(floor_cameras) != len(expected_ids):
-            self.report({'WARNING'}, 'Minimap cameras are missing. Please run Refresh Minimap Mode first.')
+        found_ids = {floor_id for floor_id, _, _, _ in floor_cameras}
+        missing_ids = [str(floor_id) for floor_id in expected_ids if floor_id not in found_ids]
+        if missing_ids:
+            self.report({'WARNING'}, f"Missing minimap cameras for FloorID {', '.join(missing_ids)}. Run Refresh Minimap Mode.")
+            return {'CANCELLED'}
+        if not floor_cameras:
+            self.report({'WARNING'}, 'No floors are ready to export. Run Refresh Minimap Mode.')
             return {'CANCELLED'}
 
+        for floor_id, camera, _, _ in floor_cameras:
+            if abs(camera.data.shift_x) > 1e-6 or abs(camera.data.shift_y) > 1e-6:
+                self.report({'WARNING'}, f'Set Camera Shift X and Y to zero for FloorID {floor_id} ({camera.name}).')
+                return {'CANCELLED'}
+            if any(abs(angle) > 1e-6 for angle in camera.rotation_euler):
+                self.report({'WARNING'}, f'Restore the original camera rotation for FloorID {floor_id} ({camera.name}).')
+                return {'CANCELLED'}
+
         screen = context.screen
-        area = next((area for area in screen.areas if area.type == 'VIEW_3D'), None) if screen else None
+        area = context.area
+        if area is None or area.type != 'VIEW_3D':
+            area = next((area for area in screen.areas if area.type == 'VIEW_3D'), None) if screen else None
         region = next((r for r in area.regions if r.type == 'WINDOW'), None) if area else None
         space = area.spaces.active if area else None
         if region is None or space.region_3d is None or space.region_3d.view_perspective != 'CAMERA':
@@ -889,18 +919,24 @@ class GTAMINIMAP_OT_make_shot(bpy.types.Operator):
         viewport = area, region, space
 
         mlo_name = scene.mlo_name.strip()
-        configured_path = getattr(prefs, 'output_path', '')
-        out_dir = Path(bpy.path.abspath(configured_path)) if configured_path else None
-        blend_fp = Path(bpy.data.filepath)
-        if out_dir is None or not out_dir.is_dir():
-            out_dir = blend_fp.parent if blend_fp.exists() else Path(__file__).parent
-        blend_name = blend_fp.stem or 'Untitled'
-        target_dir = out_dir.resolve() / f"Minimap_{blend_name}"
         has_basement = -1 in expected_ids
+        try:
+            target_dir = export_directory(prefs)
+            if mlo_name:
+                ffdec_path(prefs)
+        except (OSError, ValueError) as exc:
+            self.report({'ERROR'}, str(exc))
+            return {'CANCELLED'}
 
         try:
             target_dir.mkdir(parents=True, exist_ok=True)
-            with tempfile.TemporaryDirectory(prefix='.minimap_', dir=target_dir, ignore_cleanup_errors=True) as folder:
+            export_workspace = tempfile.TemporaryDirectory(prefix='.minimap_', dir=target_dir, ignore_cleanup_errors=True)
+        except OSError as exc:
+            self.report({'ERROR'}, f'Cannot write to the export folder {target_dir}. {exc.strerror or exc}')
+            return {'CANCELLED'}
+
+        try:
+            with export_workspace as folder:
                 work_dir = Path(folder)
                 floor_data = []
                 with temporary_render_settings(scene, map_resolution(prefs)):

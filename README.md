@@ -66,7 +66,7 @@ Configure the following options:
 
 ### Output Path
 
-Directory where generated minimaps will be saved.
+Select an existing directory for generated minimaps. With an empty **Output Path**, the addon uses the folder containing the `.blend` file, or Blender's working directory for an unsaved scene.
 
 ### JPEXS Folder
 
@@ -191,7 +191,9 @@ Use **Exit Minimap Mode** in the same Blender session to restore the active came
 
 ### 3. Export
 
-Click **Create GFX**.
+Click **Create GFX**. Before rendering, the addon checks the floor cameras, output folder, and `ffdec-cli.exe` in **JPEXS Folder**.
+
+Clear **MLO Name** to use **Export SVG Only**. This saves the numbered floor SVGs even when **Keep Source SVG Files** is disabled. SVG export works without JPEXS.
 
 For each active floor, the addon renders temporary layers, converts them to SVG with Potrace, and merges them into a numbered floor SVG. It then uses JPEXS to import the floor shapes into the GFX template and configure the MLO name, hash, scale, and placement.
 

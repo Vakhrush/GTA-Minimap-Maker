@@ -113,7 +113,7 @@ class GTAMINIMAP_Preferences(bpy.types.AddonPreferences):
 
     jpexs_path: bpy.props.StringProperty(
         name="JPEXS Folder",
-        description="Folder containing ffdec.bat",
+        description="Folder containing ffdec-cli.exe",
         subtype='DIR_PATH',
         default=""
     )

@@ -43,7 +43,8 @@ class GTAMINIMAP_PT_panel(bpy.types.Panel):
 
         # final step
         layout.separator()
-        layout.operator('gtaminimap.make_shot', text='Create GFX', icon='EXPORT')
+        export_label = 'Create GFX' if context.scene.mlo_name.strip() else 'Export SVG Only'
+        layout.operator('gtaminimap.make_shot', text=export_label, icon='EXPORT')
 
 
 classes = (GTAMINIMAP_PT_panel,)
