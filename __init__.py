@@ -1,7 +1,7 @@
 bl_info = {
     "name": "GTA Minimap Maker",
     "author": "Bigbigdog",
-    "version": (1, 3, 1),
+    "version": (1, 3, 2),
     "blender": (5, 3, 0),
     "location": "View3D > Sidebar > GTA Tools",
     "description": "Create GTA V minimaps using Sollumz 2.9.1.",
@@ -13,7 +13,7 @@ bl_info = {
 import bpy
 
 from bpy.props import StringProperty, BoolProperty
-from . import operator, panel, preferences
+from . import operator, panel, preferences, scene_state
 
 
 modules = (operator, panel, preferences)
@@ -38,10 +38,11 @@ def register():
     addon_entry = bpy.context.preferences.addons.get(__package__)
     if addon_entry is not None:
         preferences.migrate_preferences(addon_entry.preferences)
+    scene_state.register()
 
 
 def unregister():
-
+    scene_state.unregister()
     del bpy.types.Scene.has_basement
     del bpy.types.Scene.mlo_name
 

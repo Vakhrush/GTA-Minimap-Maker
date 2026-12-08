@@ -185,6 +185,8 @@ Prepare the visible geometry and colors:
 - Use **Custom Paint** for helper meshes such as entrances, exits, or map icons. Only one custom color is supported, and it must be different from the other Minimap Colors.
 - Review the Background mode and Wall Thickness in addon preferences.
 
+Use **Exit Minimap Mode** in the same Blender session to restore the active camera, render resolution, viewport shading, object colors, and visibility changed by minimap preparation.
+
 ---
 
 ### 3. Export
@@ -194,6 +196,8 @@ Click **Create GFX**.
 For each active floor, the addon renders temporary layers, converts them to SVG with Potrace, and merges them into a numbered floor SVG. It then uses JPEXS to import the floor shapes into the GFX template and configure the MLO name, hash, scale, and placement.
 
 Only cameras corresponding to the current detected FloorIDs are used. Older unused minimap cameras are not exported.
+
+If a render layer fails, **Create GFX** reports the floor, layer, and failing step. It restores the active camera and render settings on completion or cancellation.
 
 ---
 

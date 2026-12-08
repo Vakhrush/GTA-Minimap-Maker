@@ -1,0 +1,151 @@
+"""Restore the Blender settings changed during minimap preview and export."""
+
+from contextlib import contextmanager
+
+from bpy.app.handlers import load_pre, persistent
+
+
+_previews = {}
+_shading_fields = ('light', 'color_type', 'background_type', 'background_color',
+                   'show_backface_culling', 'show_cavity')
+
+
+class PreviewState:
+    def __init__(self, scene):
+        self.scene = scene
+        self.camera = scene.camera
+        self.resolution = scene.render.resolution_x, scene.render.resolution_y
+        self.show_collisions = getattr(scene, 'sollumz_show_collisions', None)
+        self.shading = {}
+        self.colors = {}
+        self.visibility = {}
+
+    def apply_shading(self, screen, background_color):
+        if screen is None:
+            return
+        for area in screen.areas:
+            if area.type != 'VIEW_3D':
+                continue
+            for space in area.spaces:
+                if space.type != 'VIEW_3D':
+                    continue
+                shading = space.shading
+                if space not in self.shading:
+                    self.shading[space] = {
+                        field: tuple(shading.background_color) if field == 'background_color'
+                        else getattr(shading, field) for field in _shading_fields
+                    }
+                shading.light = 'FLAT'
+                shading.color_type = 'OBJECT'
+                shading.background_type = 'VIEWPORT'
+                shading.background_color = background_color
+                shading.show_backface_culling = True
+                shading.show_cavity = False
+
+    def set_color(self, obj, color):
+        previous = tuple(obj.color)
+        obj.color = color
+        self.colors.setdefault(obj, previous)
+
+    @contextmanager
+    def track_visibility(self, view_layer):
+        before = {obj: obj.hide_get(view_layer=view_layer) for obj in view_layer.objects}
+        try:
+            yield
+        finally:
+            for obj, hidden in before.items():
+                if obj.hide_get(view_layer=view_layer) != hidden:
+                    self.visibility.setdefault((view_layer, obj), hidden)
+
+    def restore(self):
+        try:
+            # Removed cameras must not prevent restoring the rest of the scene.
+            try:
+                self.scene.camera = self.camera
+            except ReferenceError:
+                self.scene.camera = None
+            self.scene.render.resolution_x, self.scene.render.resolution_y = self.resolution
+            if self.show_collisions is not None:
+                self.scene.sollumz_show_collisions = self.show_collisions
+        except ReferenceError:
+            pass
+
+        for space, settings in self.shading.items():
+            try:
+                for field, value in settings.items():
+                    setattr(space.shading, field, value)
+            except ReferenceError:
+                continue
+        for obj, color in self.colors.items():
+            try:
+                obj.color = color
+            except ReferenceError:
+                continue
+        for (view_layer, obj), hidden in self.visibility.items():
+            try:
+                if obj.name in view_layer.objects:
+                    obj.hide_set(hidden, view_layer=view_layer)
+            except ReferenceError:
+                continue
+
+
+def active_preview(scene):
+    return _previews.get(scene.session_uid)
+
+
+def begin_preview(scene):
+    state = active_preview(scene)
+    if state is None:
+        # Viewports and some object datablocks are shared when switching scenes.
+        _restore_previews()
+        state = _previews[scene.session_uid] = PreviewState(scene)
+    return state
+
+
+def end_preview(scene):
+    state = active_preview(scene)
+    if state is None:
+        return False
+    state.restore()
+    del _previews[scene.session_uid]
+    return True
+
+
+def _restore_previews():
+    for state in _previews.values():
+        state.restore()
+    _previews.clear()
+
+
+@persistent
+def _on_load(_dummy):
+    _previews.clear()
+
+
+def register():
+    if _on_load not in load_pre:
+        load_pre.append(_on_load)
+
+
+def unregister():
+    load_pre.remove(_on_load)
+    _restore_previews()
+
+
+@contextmanager
+def temporary_render_settings(scene, resolution):
+    render = scene.render
+    image = render.image_settings
+    camera = scene.camera
+    filepath, film_transparent = render.filepath, render.film_transparent
+    resolution_before = render.resolution_x, render.resolution_y
+    file_format, color_mode, color_depth = image.file_format, image.color_mode, image.color_depth
+    try:
+        image.file_format = 'PNG'
+        render.resolution_x = render.resolution_y = resolution
+        yield
+    finally:
+        scene.camera = camera
+        render.filepath, render.film_transparent = filepath, film_transparent
+        render.resolution_x, render.resolution_y = resolution_before
+        image.file_format, image.color_mode, image.color_depth = file_format, color_mode, color_depth

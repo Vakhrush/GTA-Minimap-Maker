@@ -9,11 +9,13 @@ from pathlib import Path
 import shutil
 import re
 import tempfile
+from xml.etree import ElementTree as ET
 from xml.sax.saxutils import escape
 from .floor_geometry import detect_floor_bounds, set_camera_world_height, set_camera_clipping
 from .camera_geometry import camera_vertical_range, fit_camera, temporary_mlo_visibility
 from .preferences import map_resolution, background_options
 from .scene_visibility import hide_portal_entities, hide_collisions
+from .scene_state import active_preview, begin_preview, end_preview, temporary_render_settings
 from .svg_outline import outline_path
 
 
@@ -331,7 +333,7 @@ def verify_ffdec_shape_import(result, shape_ids):
         raise RuntimeError(f"FFDec did not confirm importing {', '.join(missing_files)}")
 
 
-def build_gfx(target_dir, mlo_name, floor_data):
+def build_gfx(target_dir, mlo_name, floor_data, *, output_dir=None):
     prefs = bpy.context.preferences.addons[__package__].preferences
     author = getattr(prefs, 'author', '')
     if re.search(r"[\x00-\x08\x0b\x0c\x0e-\x1f\ud800-\udfff\ufffe\uffff]", author):
@@ -347,7 +349,7 @@ def build_gfx(target_dir, mlo_name, floor_data):
 
     hash_value = joaat(mlo_name)
     template_gfx = Path(__file__).parent / "intEXAMPLE.gfx"
-    final_gfx = target_dir / f"int{hash_value}.gfx"
+    final_gfx = (output_dir or target_dir) / f"int{hash_value}.gfx"
     shape_ids = {1, *(item[0] for item in floor_data)}
 
     with tempfile.TemporaryDirectory(prefix="minimap_gfx_", dir=target_dir, ignore_cleanup_errors=True) as temp:
@@ -416,164 +418,77 @@ def get_object_hierarchy(root_object):
     return [root_object, *root_object.children_recursive]
 
 
-def _save_potrace_ready(png_path, out_path, bg_color):
-    """Create a Potrace-ready black/white file from a PNG.
-
-    - png_path: Path to source PNG
-    - out_path: Path to output file (with desired extension)
-    - bg_color: tuple(r,g,b,a)
-    - is_background: if True, pixels that are visible become black (background layer)
-    """
+def _clear_background_pixels(png_path, background):
+    """Make pixels matching the render background transparent."""
+    image = bpy.data.images.load(str(png_path))
     try:
-        debug_print("svg", f"[Potrace] _save_potrace_ready start: png_path={png_path}, out_path={out_path}")
-        img = None
-        fp = str(png_path)
-        # remove existing loaded image if any
-        for existing in bpy.data.images:
-            try:
-                if getattr(existing, 'filepath', '') == fp or getattr(existing, 'filepath_raw', '') == fp:
-                    img = existing
-                    break
-            except Exception:
-                continue
+        if image.channels < 4:
+            return
+        pixels = list(image.pixels[:])
+        changed = False
+        for index in range(0, len(pixels), image.channels):
+            if (pixels[index + 3] != 0.0 and
+                    abs(pixels[index] - background[0]) <= 1e-6 and
+                    abs(pixels[index + 1] - background[1]) <= 1e-6 and
+                    abs(pixels[index + 2] - background[2]) <= 1e-6):
+                pixels[index + 3] = 0.0
+                changed = True
+        if changed:
+            image.pixels[:] = pixels
+            image.save()
+    finally:
+        bpy.data.images.remove(image)
 
-        if img is None:
-            try:
-                debug_print("svg", f"[Potrace] loading image: {fp}")
-                img = bpy.data.images.load(fp)
-                debug_print("svg", f"[Potrace] image loaded: {fp}")
-            except Exception as e:
-                debug_print("svg", f"[Potrace] image load error: {e}")
-                return False
 
-        width = img.size[0]
-        height = img.size[1]
-        channels = img.channels
-        pixels = list(img.pixels[:])
-
-        # Build binary mask: True for object (black), False for background (white)
-        mask = [False] * (width * height)
-        eps = 1e-6
-        for y in range(height):
-            for x in range(width):
-                idx = (y * width + x) * channels
-                try:
-                    if channels >= 4:
-                        a = pixels[idx + 3]
-                        # If alpha present, use it to determine foreground
-                        present = (a > 0.5)
-                    else:
-                        r = pixels[idx]
-                        g = pixels[idx + 1]
-                        b = pixels[idx + 2]
-                        # compare to background color: if equal => background (False), else foreground (True)
-                        present = not (abs(r - bg_color[0]) <= eps and abs(g - bg_color[1]) <= eps and abs(b - bg_color[2]) <= eps)
-                except Exception:
-                    present = False
-
-                mask[y * width + x] = bool(present)
-
-        # Output
-        with open(out_path, 'wb') as f:
-            header = f"P4\n{width} {height}\n".encode('ascii')
-            f.write(header)
-
+def _save_potrace_ready(png_path, out_path, bg_color):
+    """Write a binary PBM mask from a Blender image, top row first."""
+    image = bpy.data.images.load(str(png_path))
+    try:
+        width, height = image.size
+        channels = image.channels
+        if not width or not height or channels < 3:
+            raise ValueError(f"Invalid render image: {png_path.name}")
+        pixels = image.pixels[:]
+        with out_path.open('wb') as stream:
+            stream.write(f"P4\n{width} {height}\n".encode('ascii'))
+            row = bytearray((width + 7) // 8)
             for y in reversed(range(height)):
-                byte = 0
-                bits = 0
-
                 for x in range(width):
-                    m = mask[y * width + x]
-
-                    bit = 1 if m else 0
-
-                    byte = (byte << 1) | bit
-                    bits += 1
-
-                    if bits == 8:
-                        f.write(bytes([byte]))
-                        byte = 0
-                        bits = 0
-
-                if bits > 0:
-                    byte <<= (8 - bits)
-                    f.write(bytes([byte]))
-
-
-        # cleanup loaded image
-        try:
-            if img is not None:
-                bpy.data.images.remove(img)
-                debug_print("svg", f"[Potrace] removed loaded image: {fp}")
-        except Exception as e:
-            debug_print("svg", f"[Potrace] Export error: {e}")
-
-        debug_print("svg", f"[Potrace] _save_potrace_ready end: out_path={out_path}")
-
-        return True
-    except Exception:
-        return False
-
-
-def export_potrace_ready_files(target_dir, layer_names, bg_color):
-    """Export Potrace-ready PBM files for Potrace."""
-    debug_print("svg", f"[Potrace] export_potrace_ready_files called with target_dir={target_dir}")
-
-    results = {}
-
-    for name in layer_names:
-        try:
-            debug_print("svg", f"[Potrace] start export for layer: {name}")
-
-            png_fp = target_dir / f"{name}.png"
-            out_fp = target_dir / f"{name}.pbm"
-
-            debug_print("svg", f"[Potrace] Potrace output path: {out_fp}")
-
-            is_bg = (name.lower() == "background")
-
-            ok = _save_potrace_ready(
-                png_fp,
-                out_fp,
-                bg_color,
-            )
-
-            results[name] = ok
-
-            debug_print("svg", f"[Potrace] export result for {name}: {ok}")
-
-        except Exception as e:
-            debug_print("svg", f"[Potrace] Export error: {e}")
-            results[name] = False
-
-    return results
+                    index = (y * width + x) * channels
+                    if channels >= 4:
+                        present = pixels[index + 3] > 0.5
+                    else:
+                        present = (
+                            abs(pixels[index] - bg_color[0]) > 1e-6 or
+                            abs(pixels[index + 1] - bg_color[1]) > 1e-6 or
+                            abs(pixels[index + 2] - bg_color[2]) > 1e-6
+                        )
+                    if x % 8 == 0:
+                        row[x // 8] = 0
+                    if present:
+                        row[x // 8] |= 0x80 >> (x % 8)
+                stream.write(row)
+    finally:
+        bpy.data.images.remove(image)
 
 
 def run_potrace(pbm_path, svg_path):
-    try:
-        potrace_path = Path(__file__).parent / "potrace.exe"
-
-        run_external(
-            [
-                str(potrace_path),
-                str(pbm_path),
-                "-s",
-                "--alphamax", "1.0",
-                "--opttolerance", "2.0",
-                "--turdsize", "20",
-                "-o",
-                str(svg_path)
-            ],
-            debug_category="svg",
-            check=True
-        )
-
-        debug_print("svg", f"[Potrace] SVG created: {svg_path}")
-        return True
-
-    except Exception as e:
-        debug_print("svg", f"[Potrace] Error: {e}")
-        return False
+    potrace_path = Path(__file__).parent / "potrace.exe"
+    result = run_external(
+        [
+            str(potrace_path), str(pbm_path), "-s", "--alphamax", "1.0",
+            "--opttolerance", "2.0", "--turdsize", "20", "-o", str(svg_path),
+        ],
+        debug_category="svg", capture_output=True,
+    )
+    diagnostics = decode_ffdec_output(result.stderr).strip()
+    if result.returncode != 0:
+        reason = f": {diagnostics}" if diagnostics else ""
+        raise RuntimeError(f"Potrace exited with code {result.returncode}{reason}")
+    if not svg_path.is_file() or svg_path.stat().st_size == 0:
+        raise RuntimeError("Potrace did not write an SVG")
+    debug_print("svg", f"[Potrace] SVG created: {svg_path}")
+    return True
 
 
 def linear_to_srgb(c):
@@ -595,75 +510,38 @@ def svg_color_to_hex(color):
 
 
 def recolor_svg(svg_path, color):
-    try:
-        hex_color = svg_color_to_hex(color)
-
-        with open(svg_path, "r", encoding="utf-8") as f:
-            content = f.read()
-
-        content = content.replace(
-            'fill="#000000"',
-            f'fill="{hex_color}"'
-        )
-
-        with open(svg_path, "w", encoding="utf-8") as f:
-            f.write(content)
-
-        debug_print("svg", f"[SVG] Recolored: {svg_path} -> {hex_color}")
-
-    except Exception as e:
-        debug_print("svg", f"[SVG] Recolor error: {e}")
+    hex_color = svg_color_to_hex(color)
+    content = svg_path.read_text(encoding="utf-8")
+    svg_path.write_text(content.replace('fill="#000000"', f'fill="{hex_color}"'), encoding="utf-8")
+    debug_print("svg", f"[SVG] Recolored: {svg_path} -> {hex_color}")
 
 
 def merge_svg_layers(svg_files, output_svg):
-    try:
-        all_groups = []
+    all_groups = []
+    viewbox = "0 0 2048 2048"
+    for svg_file in svg_files:
+        content = svg_file.read_text(encoding="utf-8")
+        root = ET.fromstring(content)
+        if root.tag.rsplit('}', 1)[-1] != 'svg':
+            raise ValueError(f"{svg_file.name} does not contain an SVG")
+        viewbox = root.get('viewBox', viewbox)
+        all_groups.extend(re.findall(r"<g.*?</g>", content, flags=re.DOTALL))
 
-        viewbox = "0 0 2048 2048"
-
-        for svg_file in svg_files:
-            if not svg_file.exists():
-                continue
-
-            with open(svg_file, "r", encoding="utf-8") as f:
-                content = f.read()
-
-            import re
-
-            vb = re.search(r'viewBox="([^"]+)"', content)
-            if vb:
-                viewbox = vb.group(1)
-
-            groups = re.findall(
-                r"<g.*?</g>",
-                content,
-                flags=re.DOTALL
-            )
-
-            all_groups.extend(groups)
-
-        with open(output_svg, "w", encoding="utf-8") as f:
-            f.write(
-f'''<?xml version="1.0" encoding="UTF-8"?>
-<svg xmlns="http://www.w3.org/2000/svg"
-viewBox="{viewbox}">
-'''
-            )
-
-            for group in all_groups:
-                f.write(group + "\n")
-
-            f.write("</svg>\n")
-
-        debug_print("svg", f"[SVG] Merged: {output_svg}")
-
-    except Exception as e:
-        debug_print("svg", f"[SVG] Merge error: {e}")
+    content = (
+        '<?xml version="1.0" encoding="UTF-8"?>\n'
+        '<svg xmlns="http://www.w3.org/2000/svg"\n'
+        f'viewBox="{viewbox}">\n'
+        + ''.join(f'{group}\n' for group in all_groups)
+        + '</svg>\n'
+    )
+    root = ET.fromstring(content)
+    output_svg.write_text(content, encoding="utf-8")
+    debug_print("svg", f"[SVG] Merged: {output_svg}")
+    return root
 
 
 def add_shell_walls(shell_svg, walls_svg, thickness, color):
     """Bake the outward shell stroke into filled vector geometry for GFX."""
-    import xml.etree.ElementTree as ET
     if thickness <= 0.0:
         return
     if not shell_svg.exists() or not walls_svg.exists():
@@ -722,7 +600,15 @@ class GTAMINIMAP_OT_prepare_scene(bpy.types.Operator):
     bl_options = {'REGISTER', 'UNDO'}
 
     def execute(self, context):
+        preview = begin_preview(context.scene)
+        try:
+            return self.prepare_scene(context, preview)
+        except Exception as exc:
+            end_preview(context.scene)
+            self.report({'ERROR'}, f'Minimap setup failed: {exc}')
+            return {'CANCELLED'}
 
+    def prepare_scene(self, context, preview):
         floor_ids, warning = detect_floor_ids(context.scene)
         context.scene['_gtaminimap_floor_ids'] = floor_ids
         context.scene.has_basement = -1 in floor_ids
@@ -823,162 +709,23 @@ class GTAMINIMAP_OT_prepare_scene(bpy.types.Operator):
             for message in height_warnings:
                 self.report({'WARNING'}, f"Number of floors: {len(floor_ids)}. {message}")
 
-        # Save original shading settings once per session (window_manager)
-        wm = context.window_manager
-        wm_key = '_gtaminimap_view_backup_original'
-        if wm_key not in wm and wm_key not in context.scene:
-            saved_view_settings = []
-            for area in context.screen.areas:
-                if area.type != 'VIEW_3D':
-                    continue
-
-                for space in area.spaces:
-                    if space.type != 'VIEW_3D':
-                        continue
-
-                    sh = getattr(space, 'shading', None)
-                    if sh is not None:
-                        sdata = {
-                            'light': getattr(sh, 'light', None),
-                            'color_type': getattr(sh, 'color_type', None),
-                            'background_type': getattr(sh, 'background_type', None) if hasattr(sh, 'background_type') else None,
-                            'background_color': _clamp_color_tuple(getattr(sh, 'background_color', (0.0, 0.0, 0.0)), length=3),
-                            'show_backface_culling': getattr(sh, 'show_backface_culling', None),
-                        }
-                    else:
-                        sdata = None
-
-                    saved_view_settings.append(sdata)
-
-            try:
-                wm[wm_key] = saved_view_settings
-            except Exception:
-                # fallback to scene-level storage if wm custom props unavailable
-                try:
-                    context.scene[wm_key] = saved_view_settings
-                except Exception:
-                    pass
-
-        # Apply required shading changes only
-        prefs = None
-        try:
-            prefs = context.preferences.addons.get(__package__).preferences
-        except Exception:
-            prefs = None
+        bg_color = _clamp_color_tuple(getattr(prefs, 'background_color', (66.0/255.0,) * 3), length=3)
+        preview.apply_shading(context.screen, bg_color)
 
         if prefs is not None:
-            try:
-                bg_color = tuple(getattr(prefs, 'background_color', (66.0/255.0, 66.0/255.0, 66.0/255.0, 1.0)))
-            except Exception:
-                bg_color = (66.0/255.0, 66.0/255.0, 66.0/255.0, 1.0)
-        else:
-            bg_color = (0.258823543, 0.258823543, 0.258823543, 1.0)
-
-        for area in context.screen.areas:
-            if area.type != 'VIEW_3D':
-                continue
-
-            for space in area.spaces:
-                if space.type != 'VIEW_3D':
-                    continue
-
-                sh = getattr(space, 'shading', None)
-                if sh is None:
-                    continue
-
-                try:
-                    sh.light = 'FLAT'
-                except Exception:
-                    pass
-
-                try:
-                    sh.color_type = 'OBJECT'
-                except Exception:
-                    pass
-
-                try:
-                    if hasattr(sh, 'background_type'):
-                        # always switch viewport background to the Viewport/Custom mode so background color becomes visible
-                        sh.background_type = 'VIEWPORT'
-                except Exception:
-                    pass
-
-                try:
-                    # ensure bg_color components are normalized and within 0.0-1.0
-                    c = _clamp_color_tuple(bg_color, length=3)
-                    sh.background_color = (c[0], c[1], c[2])
-                except Exception:
-                    pass
-
-                try:
-                    sh.show_backface_culling = True
-                except Exception:
-                    pass
-
-                try:
-                    if hasattr(sh, 'show_cavity'):
-                        sh.show_cavity = False
-                except Exception:
-                    pass
-
-        # Apply entity/shell coloring to Sollumz-linked hierarchies if present
-        try:
-            prefs = context.preferences.addons.get(__package__).preferences
-        except Exception:
-            prefs = None
-
-        if prefs is not None:
-            try:
-                entity_color = tuple(getattr(prefs, 'entity_color', (111.0/255.0, 111.0/255.0, 111.0/255.0, 1.0)))
-            except Exception:
-                entity_color = (111.0/255.0, 111.0/255.0, 111.0/255.0, 1.0)
-
-            try:
-                shell_color = tuple(getattr(prefs, 'shell_color', (148.0/255.0, 148.0/255.0, 148.0/255.0, 1.0)))
-            except Exception:
-                shell_color = (148.0/255.0, 148.0/255.0, 148.0/255.0, 1.0)
-
-            # clamp colors
-            entity_color = _clamp_color_tuple(entity_color, length=4)
-            shell_color = _clamp_color_tuple(shell_color, length=4)
-
-            scene = context.scene
-            # Traverse ytyps/archetypes/entities if present (Sollumz structure)
-            for ytyp in getattr(scene, 'ytyps', []) or []:
-                for archetype in getattr(ytyp, 'archetypes', []) or []:
-                    for entity in getattr(archetype, 'entities', []) or []:
-                        linked = getattr(entity, 'linked_object', None)
-                        if linked is None:
-                            continue
-
-                        hierarchy = get_object_hierarchy(linked)
-                        if not hierarchy:
-                            continue
-
-                        # Decide whether this hierarchy should be colored as shell or entity
-                        # If any object name contains 'shell' (case-insensitive) -> use shell_color
-                        use_shell = False
-                        try:
-                            for o in hierarchy:
-                                name = getattr(o, 'name', '') or ''
-                                try:
-                                    if 'shell' in name.lower():
-                                        use_shell = True
-                                        break
-                                except Exception:
-                                    continue
-                        except Exception:
-                            use_shell = False
-
-                        color = shell_color if use_shell else entity_color
-
-                        # Apply color to every object in the linked hierarchy
+            entity_color = _clamp_color_tuple(prefs.entity_color)
+            shell_color = _clamp_color_tuple(prefs.shell_color)
+            for ytyp in getattr(context.scene, 'ytyps', ()):
+                for archetype in ytyp.archetypes:
+                    for entity in getattr(archetype, 'entities', ()):
+                        hierarchy = get_object_hierarchy(entity.linked_object)
+                        color = shell_color if any('shell' in obj.name.lower() for obj in hierarchy) else entity_color
                         for obj in hierarchy:
-                            try:
-                                if getattr(obj, 'type', None) in ('MESH', 'CURVE', 'SURFACE', 'META') or obj.type == 'EMPTY':
-                                    obj.color = (color[0], color[1], color[2], color[3])
-                            except Exception:
-                                continue
+                            if obj.type in ('MESH', 'CURVE', 'SURFACE', 'META', 'EMPTY'):
+                                try:
+                                    preview.set_color(obj, color)
+                                except (RuntimeError, AttributeError) as exc:
+                                    log_scene(f"[Minimap] Could not color {obj.name}: {exc}")
 
         cameras = active_floor_cameras(context.scene)
         if debug_enabled("camera"):
@@ -987,789 +734,233 @@ class GTAMINIMAP_OT_prepare_scene(bpy.types.Operator):
                 debug_print("camera", camera_setup_message(floor_id, camera, floor_bounds.get(floor_id)))
         if not warning and not height_warnings:
             self.report({'INFO'}, f'Number of floors: {len(floor_ids)}')
-        if getattr(prefs, 'hide_doors', True):
-            try:
-                for message in hide_portal_entities(context, log_scene):
-                    self.report({'WARNING'}, message)
-            except Exception as exc:
-                self.report({'WARNING'}, f'Doors could not be hidden: {exc}')
-        # Must remain the last scene operation, after camera fitting and doors.
-        if getattr(prefs, 'auto_hide_collisions', True):
-            message = hide_collisions(log_scene)
-            if message:
-                self.report({'WARNING'}, message)
+        hide_doors = getattr(prefs, 'hide_doors', True)
+        auto_hide_collisions = getattr(prefs, 'auto_hide_collisions', True)
+        if hide_doors or auto_hide_collisions:
+            with preview.track_visibility(context.view_layer):
+                if hide_doors:
+                    try:
+                        for message in hide_portal_entities(context, log_scene):
+                            self.report({'WARNING'}, message)
+                    except Exception as exc:
+                        self.report({'WARNING'}, f'Doors could not be hidden: {exc}')
+                # Keep collision hiding after camera fitting and doors.
+                if auto_hide_collisions:
+                    message = hide_collisions(log_scene)
+                    if message:
+                        self.report({'WARNING'}, message)
         return {'FINISHED'}
 
 
 class GTAMINIMAP_OT_make_shot(bpy.types.Operator):
-    """Make Shot"""
+    """Export the prepared minimap"""
     bl_idname = "gtaminimap.make_shot"
     bl_label = "Make Shot"
     bl_options = {'REGISTER'}
 
-    def export_floor(self, context, scene, prefs, target_dir, out_path, area_for_render, region, space_for_render, svg_index):
-        timestamp = None
+    def render_layer(self, context, viewport, visibility, members, png_path, transparent, background=None):
+        area, region, space = viewport
+        render = context.scene.render
+        shading = space.shading
+        original_background = tuple(shading.background_color)
+        changed_visibility = []
         try:
-            fill_background, shell_background = background_options(prefs)
-        except ValueError as exc:
-            self.report({'WARNING'}, str(exc))
-            return {'CANCELLED'}
-
-        # Validate active scene camera before starting
-        cam_obj = context.scene.camera
-
-        if cam_obj is None:
-            self.report({'WARNING'}, "Active camera not found.")
-            return {'CANCELLED'}
-
-        if getattr(cam_obj, 'type', None) != 'CAMERA':
-            self.report({'WARNING'}, "Active camera is not a camera object.")
-            return {'CANCELLED'}
-
-        if not getattr(cam_obj, 'name', '').startswith('MinimapCam_'):
-            self.report({'WARNING'}, "Active camera must start with MinimapCam_.")
-            return {'CANCELLED'}
-
-        # Check Camera Shift <= 0
-        cam_data = cam_obj.data
-
-        eps = 1e-6
-
-        if abs(cam_data.shift_x) > eps or abs(cam_data.shift_y) > eps:
-            cam_data.shift_x = 0.0
-            cam_data.shift_y = 0.0
-
-            self.report(
-                {'WARNING'},
-                "Camera Shift is not supported. Shift X and Y have been reset."
-            )
-
-            return {'CANCELLED'}
-
-        # Check Camera Rotation
-        rot = cam_obj.rotation_euler
-
-        if (
-            abs(rot.x) > eps or
-            abs(rot.y) > eps or
-            abs(rot.z) > eps
-        ):
-            cam_obj.rotation_euler = (0.0, 0.0, 0.0)
-
-            self.report(
-                {'WARNING'},
-                "Camera Rotation is not supported. Rotation has been reset."
-            )
-
-            return {'CANCELLED'}
-
-        # Check current 3D view is in camera view
-        try:
-            current_persp = None
-            if hasattr(space_for_render, 'region_3d') and space_for_render.region_3d is not None:
-                current_persp = getattr(space_for_render.region_3d, 'view_perspective', None)
-        except Exception:
-            current_persp = None
-
-        if current_persp != 'CAMERA':
-            self.report({'WARNING'}, "Enable Toggle Camera View before making a shot.")
-            return {'CANCELLED'}
-        # Prepare temporary viewport state: activate active scene camera, switch to camera view and hide gizmos/overlays
-        cam_obj = context.scene.camera
-
-        # save previous UI state to restore after render
-        prev_show_gizmo = getattr(space_for_render, 'show_gizmo', None)
-        prev_overlay_show = None
-        try:
-            if hasattr(space_for_render, 'overlay') and space_for_render.overlay is not None:
-                prev_overlay_show = space_for_render.overlay.show_overlays
-        except Exception:
-            prev_overlay_show = None
-
-        prev_view_perspective = None
-        try:
-            if hasattr(space_for_render, 'region_3d') and space_for_render.region_3d is not None:
-                prev_view_perspective = getattr(space_for_render.region_3d, 'view_perspective', None)
-        except Exception:
-            prev_view_perspective = None
-
-        try:
-            try:
-                if hasattr(space_for_render, 'region_3d') and space_for_render.region_3d is not None:
-                    space_for_render.region_3d.view_perspective = 'CAMERA'
-            except Exception:
-                pass
-
-            try:
-                if prev_show_gizmo is not None:
-                    space_for_render.show_gizmo = False
-            except Exception:
-                pass
-
-            try:
-                if prev_overlay_show is not None and hasattr(space_for_render, 'overlay'):
-                    space_for_render.overlay.show_overlays = False
-            except Exception:
-                pass
-
-            # Prepare the 3D view context for temporary layer renders
-            try:
-                if hasattr(context, 'temp_override'):
-                    render_override = context.temp_override(window=context.window, area=area_for_render, region=region, space=space_for_render)
-                else:
-                    render_override = None
-
-                if render_override is not None:
-                    render_ctx = render_override
-                else:
-                    render_ctx = None
-
-                # save original film_transparent setting and force transparent film for layer renders when needed
-                orig_film_transparent = getattr(scene.render, 'film_transparent', False)
-
-            except Exception as e:
-                self.report({'ERROR'}, f"OpenGL render failed: {e}")
-                raise
-
-            try:
-                try:
-                    entity_color = _clamp_color_tuple(tuple(getattr(prefs, 'entity_color', (111.0/255.0, 111.0/255.0, 111.0/255.0, 1.0))), length=4)
-                except Exception:
-                    entity_color = _clamp_color_tuple((111.0/255.0, 111.0/255.0, 111.0/255.0, 1.0), length=4)
-
-                try:
-                    shell_color = _clamp_color_tuple(tuple(getattr(prefs, 'shell_color', (148.0/255.0, 148.0/255.0, 148.0/255.0, 1.0))), length=4)
-                except Exception:
-                    shell_color = _clamp_color_tuple((148.0/255.0, 148.0/255.0, 148.0/255.0, 1.0), length=4)
-
-                try:
-                    bg_color = _clamp_color_tuple(tuple(getattr(prefs, 'background_color', (66.0/255.0, 66.0/255.0, 66.0/255.0, 1.0))), length=4)
-                except Exception:
-                    bg_color = _clamp_color_tuple((66.0/255.0, 66.0/255.0, 66.0/255.0, 1.0), length=4)
-
-                scene = context.scene
-
-                all_objects = list(bpy.data.objects)
-                orig_states = {}
-                for obj in all_objects:
-                    orig_states[obj.name] = {
-                        'hide_viewport': getattr(obj, 'hide_viewport', False),
-                        'hide_render': getattr(obj, 'hide_render', False),
-                        'color': _clamp_color_tuple(tuple(getattr(obj, 'color', (1.0, 1.0, 1.0, 1.0))), length=4)
-                    }
-
-                shell_set = set()
-                custom_set = set()
-                entity_set = set()
-                walls_set = set()
-
-                def color_matches(a, b, eps=1e-6):
-                    try:
-                        for i in range(3):
-                            if abs(a[i] - b[i]) > eps:
-                                return False
-                    except Exception:
-                        return False
-                    return True
-
-                for obj in all_objects:
-                    try:
-                        if getattr(obj, 'type', None) not in ('MESH', 'CURVE', 'SURFACE', 'META') and obj.type != 'EMPTY':
-                            continue
-                    except Exception:
-                        continue
-
-                    col = orig_states.get(obj.name, {}).get('color', (1.0, 1.0, 1.0, 1.0))
-
-                    if color_matches(col, bg_color):
-                        walls_set.add(obj)
-                    elif color_matches(col, shell_color):
-                        shell_set.add(obj)
-                    elif color_matches(col, entity_color):
-                        entity_set.add(obj)
-                    else:
-                        custom_set.add(obj)
-
-                def render_layer(filename_path, visible_objs, transparent=True, opaque_bg=False, bg_override=None):
-                    scene.render.filepath = str(filename_path)
-                    debug_print("render", f"[Render] render_layer start: {filename_path}, transparent={transparent}, bg_override={bg_override}")
-                    try:
-                        if transparent:
-                            scene.render.image_settings.color_mode = 'RGBA'
-                        else:
-                            scene.render.image_settings.color_mode = 'RGB'
-                    except Exception:
-                        pass
-                    sh = None
-                    orig_sh_bg = None
-                    try:
-                        if bg_override is not None and hasattr(space_for_render, 'shading'):
-                            sh = getattr(space_for_render, 'shading')
-                            if sh is not None and hasattr(sh, 'background_color'):
-                                try:
-                                    orig_sh_bg = tuple(getattr(sh, 'background_color'))
-                                except Exception:
-                                    orig_sh_bg = None
-                                try:
-                                    sh.background_color = (bg_override[0], bg_override[1], bg_override[2])
-                                except Exception:
-                                    pass
-                    except Exception:
-                        sh = None
-                    try:
-                        for o in all_objects:
-                            try:
-                                o.hide_viewport = True
-                            except Exception:
-                                pass
-                    except Exception:
-                        pass
-
-                    try:
-                        for o in visible_objs:
-                            try:
-                                o.hide_viewport = False
-                            except Exception:
-                                pass
-                    except Exception:
-                        pass
-
-                    try:
-                        if transparent:
-                            try:
-                                scene.render.film_transparent = True
-                            except Exception:
-                                pass
-                        else:
-                            try:
-                                scene.render.film_transparent = False
-                            except Exception:
-                                pass
-                    except Exception:
-                        pass
-
-                    try:
-                        debug_print("render", f"[Render] performing OpenGL render to {filename_path}")
-                        if render_ctx is not None:
-                            with render_ctx:
-                                bpy.ops.render.opengl(write_still=True)
-                        else:
-                            override = {'window': context.window, 'screen': context.screen, 'area': area_for_render, 'region': region, 'scene': scene}
-                            bpy.ops.render.opengl(override, write_still=True)
-                        debug_print("render", f"[Render] OpenGL render complete for {filename_path}")
-                    except Exception:
-                        raise
-                    finally:
-                        try:
-                            for o in all_objects:
-                                st = orig_states.get(o.name)
-                                if st is not None:
-                                    try:
-                                        o.hide_viewport = st.get('hide_viewport', False)
-                                    except Exception:
-                                        pass
-                        except Exception:
-                            pass
-
-                    try:
-                        if transparent and filename_path is not None:
-                            debug_print("render", f"[Render] post-process start for {filename_path}")
-                            try:
-                                if filename_path.name.lower() != 'background.png':
-                                    try:
-                                        img = None
-                                        fp_str = str(filename_path)
-                                        for existing in bpy.data.images:
-                                            try:
-                                                if existing.filepath == fp_str:
-                                                    img = existing
-                                                    break
-                                            except Exception:
-                                                continue
-                                        if img is None:
-                                            img = bpy.data.images.load(fp_str)
-
-                                        if img.channels < 4:
-                                            try:
-                                                img.use_alpha = True
-                                            except Exception:
-                                                pass
-
-                                        pixels = list(img.pixels[:])
-                                        changed = False
-                                        eps = 1e-6
-                                        try:
-                                            if bg_override is not None:
-                                                bg = (bg_override[0], bg_override[1], bg_override[2], 1.0)
-                                            else:
-                                                bg = bg_color
-                                        except Exception:
-                                            bg = (0.0, 0.0, 0.0, 1.0)
-
-                                        for i in range(0, len(pixels), img.channels):
-                                            try:
-                                                r = pixels[i]
-                                                g = pixels[i+1]
-                                                b = pixels[i+2]
-                                            except Exception:
-                                                continue
-
-                                            if abs(r - bg[0]) <= eps and abs(g - bg[1]) <= eps and abs(b - bg[2]) <= eps:
-                                                if img.channels >= 4:
-                                                    if pixels[i+3] != 0.0:
-                                                        pixels[i+3] = 0.0
-                                                        changed = True
-
-                                        if changed:
-                                            try:
-                                                img.pixels[:] = pixels
-                                                img.filepath_raw = fp_str
-                                                img.file_format = 'PNG'
-                                                img.save()
-                                            except Exception:
-                                                pass
-
-                                        try:
-                                            if img is not None:
-                                                bpy.data.images.remove(img)
-                                                debug_print("render", f"[Render] removed loaded image after postprocess: {fp_str}")
-                                        except Exception:
-                                            pass
-                                    except Exception:
-                                        pass
-                            except Exception:
-                                pass
-                            debug_print("render", f"[Render] post-process end for {filename_path}")
-                    except Exception:
-                        pass
-
-                    try:
-                        if sh is not None and orig_sh_bg is not None:
-                            try:
-                                sh.background_color = orig_sh_bg
-                            except Exception:
-                                pass
-                    except Exception:
-                        pass
-
-                if fill_background:
-                    try:
-                        background_fp = target_dir / 'background.png'
-                        render_layer(background_fp, [], transparent=False, opaque_bg=True)
-                    except Exception:
-                        pass
-
-                try:
-                    shell_fp = target_dir / 'shell.png'
-                    render_layer(shell_fp, shell_set, transparent=True)
-                except Exception:
-                    pass
-
-                try:
-                    entity_fp = target_dir / 'entity.png'
-                    render_layer(entity_fp, entity_set, transparent=True)
-                except Exception:
-                    pass
-
-                try:
-                    walls_fp = target_dir / 'walls.png'
-                    render_layer(walls_fp, walls_set, transparent=True, bg_override=(1.0, 0.0, 1.0))
-                except Exception:
-                    pass
-
-                try:
-                    custom_fp = target_dir / 'custom.png'
-                    render_layer(custom_fp, custom_set, transparent=True)
-                except Exception:
-                    pass
-
-                debug_print("render", "[Render] Layered PNG export completed.")
-
-                try:
-                    layer_names = (['background'] if fill_background else []) + ['shell', 'entity', 'walls', 'custom']
-
-                    bg_c = (0.0, 0.0, 0.0, 1.0)
-
-                    try:
-                        if prefs is not None:
-                            bg_c = _clamp_color_tuple(
-                                getattr(prefs, 'background_color', bg_c),
-                                4
-                            )
-                    except Exception:
-                        pass
-
-                    export_potrace_ready_files(
-                        target_dir,
-                        layer_names,
-                        bg_c
-                    )
-
-                    for layer in layer_names:
-                        pbm_fp = target_dir / f"{layer}.pbm"
-                        svg_fp = target_dir / f"{layer}.svg"
-
-                        if pbm_fp.exists():
-                            if not run_potrace(pbm_fp, svg_fp):
-                                raise RuntimeError(f'Could not trace {layer} to SVG')
-                            if svg_fp.exists():
-                                if layer == "background":
-                                    recolor_svg(svg_fp, bg_color)
-                                elif layer == "shell":
-                                    recolor_svg(svg_fp, shell_color)
-                                elif layer == "entity":
-                                    recolor_svg(svg_fp, entity_color)
-                                elif layer == "walls":
-                                    recolor_svg(svg_fp, bg_color)
-                                elif layer == "custom":
-                                    recolor_svg(svg_fp, (1.0, 1.0, 1.0, 1.0))
-
-                    if shell_background:
-                        add_shell_walls(
-                            target_dir / "shell.svg",
-                            target_dir / "walls.svg",
-                            float(getattr(prefs, 'wall_thickness', 0.001)),
-                            bg_color
-                        )
-
-                    final_svg = target_dir / f"{svg_index}.svg"
-
-                    svg_layers = []
-                    if fill_background:
-                        svg_layers.append(target_dir / "background.svg")
-                    svg_layers.extend([
-                        target_dir / "shell.svg",
-                        target_dir / "entity.svg",
-                        target_dir / "walls.svg",
-                        target_dir / "custom.svg",
-                    ])
-
-                    merge_svg_layers(svg_layers, final_svg)
-                    if not getattr(context.scene, 'has_basement', False) and svg_index == self._first_svg_index:
-                        if fill_background:
-                            merge_svg_layers(
-                                [
-                                    target_dir / "background.svg",
-                                ],
-                                target_dir / "1.svg"
-                            )
-                        else:
-                            merge_svg_layers([], target_dir / "1.svg")
-                    for layer in layer_names:
-                        try:
-                            svg_fp = target_dir / f"{layer}.svg"
-
-                            if svg_fp.exists():
-                                svg_fp.unlink()
-                                debug_print("svg", f"[Cleanup] Removed: {svg_fp}")
-
-                        except Exception as e:
-                            debug_print("svg", f"[Cleanup] SVG remove error: {e}")
-
-                except Exception as e:
-                    self.report({'ERROR'}, f'SVG export failed: {e}')
-                    return {'CANCELLED'}
-
-            except Exception as e:
-                self.report({'ERROR'}, f'Layer export failed: {e}')
-                return {'CANCELLED'}
+            render.filepath = str(png_path)
+            render.image_settings.color_mode = 'RGBA' if transparent else 'RGB'
+            render.film_transparent = transparent
+            if background is not None:
+                shading.background_color = background
+
+            for obj, original in visibility.items():
+                hidden = obj not in members
+                if original != hidden:
+                    obj.hide_viewport = hidden
+                    changed_visibility.append((obj, original))
+            with context.temp_override(window=context.window, area=area, region=region):
+                result = bpy.ops.render.opengl(write_still=True)
+            if result != {'FINISHED'}:
+                raise RuntimeError(f"OpenGL render returned {result}")
+            if not png_path.is_file() or png_path.stat().st_size == 0:
+                raise RuntimeError("OpenGL did not write a PNG")
         finally:
-            # Raster layers are temporary inputs, never final deliverables.
-            for layer in (['background'] if fill_background else []) + ['shell', 'entity', 'walls', 'custom']:
-                for suffix in ('.png', '.pbm'):
-                    temporary = target_dir / (layer + suffix)
-                    try:
-                        temporary.unlink(missing_ok=True)
-                    except OSError as exc:
-                        self.report({'WARNING'}, f'Could not remove temporary file {temporary.name}: {exc}')
-            try:
-                if prev_show_gizmo is not None:
-                    space_for_render.show_gizmo = prev_show_gizmo
-            except Exception:
-                pass
+            for obj, hidden in reversed(changed_visibility):
+                obj.hide_viewport = hidden
+            if background is not None:
+                shading.background_color = original_background
 
-            try:
-                if prev_overlay_show is not None and hasattr(space_for_render, 'overlay'):
-                    space_for_render.overlay.show_overlays = prev_overlay_show
-            except Exception:
-                pass
+    def export_floor(self, context, prefs, work_dir, viewport, svg_index, background_slot):
+        scene = context.scene
+        camera = scene.camera
+        if abs(camera.data.shift_x) > 1e-6 or abs(camera.data.shift_y) > 1e-6:
+            raise ValueError("Set Camera Shift X and Y to zero.")
+        if any(abs(angle) > 1e-6 for angle in camera.rotation_euler):
+            raise ValueError("Restore the minimap camera's original rotation.")
 
-            try:
-                if prev_view_perspective is not None and hasattr(space_for_render, 'region_3d') and space_for_render.region_3d is not None:
-                    space_for_render.region_3d.view_perspective = prev_view_perspective
-            except Exception:
-                pass
-
-        try:
-            final_svg = target_dir / f'{svg_index}.svg'
-            if final_svg.exists():
-                # Remove this floor's preview left by an older add-on version.
-                # No composite PNG is generated by the current export anymore.
-                try:
-                    out_path.unlink(missing_ok=True)
-                except OSError as exc:
-                    self.report({'WARNING'}, f'Could not remove old preview {out_path.name}: {exc}')
-                debug_print("svg", f"[SVG] Minimap SVG saved to: {final_svg}")
+        space = viewport[2]
+        fill_background, shell_background = background_options(prefs)
+        bg_color = _clamp_color_tuple(getattr(prefs, 'background_color', (66.0/255.0,) * 3))
+        entity_color = _clamp_color_tuple(getattr(prefs, 'entity_color', (111.0/255.0,) * 3))
+        shell_color = _clamp_color_tuple(getattr(prefs, 'shell_color', (148.0/255.0,) * 3))
+        layer_colors = {
+            'walls': bg_color,
+            'shell': shell_color,
+            'entity': entity_color,
+        }
+        members = {name: set() for name in ('shell', 'entity', 'walls', 'custom', 'background')}
+        visibility = {obj: obj.hide_viewport for obj in scene.objects}
+        for obj in visibility:
+            if obj.type not in ('MESH', 'CURVE', 'SURFACE', 'META', 'EMPTY'):
+                continue
+            for name, color in layer_colors.items():
+                if all(abs(obj.color[index] - color[index]) <= 1e-6 for index in range(3)):
+                    members[name].add(obj)
+                    break
             else:
-                self.report({'ERROR'}, f"Minimap export did not produce file: {final_svg}")
-                return {'CANCELLED'}
-        except Exception as e:
-            self.report({'ERROR'}, f"Error verifying save: {e}")
-            return {'CANCELLED'}
+                members['custom'].add(obj)
 
-        return {'FINISHED'}
+        layer_names = (['background'] if fill_background else []) + ['shell', 'entity', 'walls', 'custom']
+        output_colors = dict(layer_colors, background=bg_color, custom=(1.0, 1.0, 1.0, 1.0))
+        previous_gizmo = space.show_gizmo
+        previous_overlays = space.overlay.show_overlays
+        try:
+            space.show_gizmo = False
+            space.overlay.show_overlays = False
+            with tempfile.TemporaryDirectory(prefix=f"svg_{svg_index}_", dir=work_dir, ignore_cleanup_errors=True) as folder:
+                layer_dir = Path(folder)
+                for layer in layer_names:
+                    png_path = layer_dir / f"{layer}.png"
+                    pbm_path = layer_dir / f"{layer}.pbm"
+                    svg_path = layer_dir / f"{layer}.svg"
+                    transparent = layer != 'background'
+                    background = (1.0, 0.0, 1.0) if layer == 'walls' else None
+                    stage = "OpenGL render"
+                    try:
+                        debug_print("render", f"[Render] Rendering {layer}: {png_path}")
+                        self.render_layer(context, viewport, visibility, members[layer], png_path, transparent, background)
+                        stage = "PNG to PBM"
+                        if transparent:
+                            _clear_background_pixels(png_path, background or bg_color)
+                        _save_potrace_ready(png_path, pbm_path, bg_color)
+                        stage = "Potrace"
+                        if not run_potrace(pbm_path, svg_path):
+                            raise RuntimeError("No SVG was produced")
+                        stage = "SVG color"
+                        recolor_svg(svg_path, output_colors[layer])
+                        # Catch invalid layer XML here so the error identifies the layer.
+                        if ET.parse(svg_path).getroot().tag.rsplit('}', 1)[-1] != 'svg':
+                            raise ValueError("Potrace output does not contain an SVG")
+                    except Exception as exc:
+                        raise RuntimeError(f"{layer} layer ({stage}): {exc}") from exc
+
+                if shell_background:
+                    try:
+                        add_shell_walls(layer_dir / 'shell.svg', layer_dir / 'walls.svg',
+                                        float(getattr(prefs, 'wall_thickness', 0.001)), bg_color)
+                    except Exception as exc:
+                        raise RuntimeError(f"walls layer (shell outline): {exc}") from exc
+
+                final_svg = work_dir / f'{svg_index}.svg'
+                root = merge_svg_layers([layer_dir / f'{layer}.svg' for layer in layer_names], final_svg)
+                if root.find('.//{*}path') is None:
+                    raise RuntimeError("Merged SVG contains no visible geometry.")
+                if background_slot:
+                    merge_svg_layers([layer_dir / 'background.svg'] if fill_background else [], work_dir / '1.svg')
+        finally:
+            space.show_gizmo = previous_gizmo
+            space.overlay.show_overlays = previous_overlays
 
     def execute(self, context):
-        import datetime
-        from pathlib import Path
-
         scene = context.scene
-
-        def get_addon_preferences(ctx):
-            try:
-                prefs = ctx.preferences.addons.get(__package__)
-                if prefs:
-                    return prefs.preferences
-            except Exception:
-                pass
-            for addon_key, addon_module in ctx.preferences.addons.items():
-                try:
-                    p = addon_module.preferences
-                    if hasattr(p, 'shot_resolution') and hasattr(p, 'output_path'):
-                        return p
-                except Exception:
-                    continue
-            return None
-
-        prefs = get_addon_preferences(context)
-        try:
-            background_options(prefs)
-        except ValueError as exc:
-            self.report({'WARNING'}, str(exc))
-            return {'CANCELLED'}
-
-        default_res = 2048
-        min_res = 1024
-        shot_res = default_res
-
-        if prefs is not None:
-            try:
-                shot_res = map_resolution(prefs)
-            except Exception:
-                shot_res = default_res
-
-        if shot_res < min_res:
-            shot_res = min_res
-
-        out_dir = None
-        if prefs is not None:
-            out_path = getattr(prefs, 'output_path', '')
-            if out_path:
-                p = Path(bpy.path.abspath(out_path))
-                if p.exists() and p.is_dir():
-                    out_dir = p
-
-        if out_dir is None:
-            try:
-                blend_fp = Path(bpy.data.filepath)
-                if blend_fp.exists():
-                    out_dir = blend_fp.parent
-            except Exception:
-                out_dir = None
-
-        if out_dir is None:
-            try:
-                out_dir = Path(__file__).parent
-            except Exception:
-                out_dir = Path('.')
-
-        timestamp = datetime.datetime.now().strftime('%Y%m%d_%H%M%S')
-        try:
-            blend_fp = Path(bpy.data.filepath)
-            blend_name = blend_fp.stem if blend_fp.exists() else None
-        except Exception:
-            blend_name = None
-
-        if not blend_name:
-            blend_name = 'Untitled'
-
-        target_dir = out_dir / f"Minimap_{blend_name}"
-        try:
-            target_dir.mkdir(parents=True, exist_ok=True)
-        except Exception:
-            pass
-
-        scene.render.image_settings.file_format = 'PNG'
-        scene.render.resolution_x = shot_res
-        scene.render.resolution_y = shot_res
-
-        area_for_render = None
-        region = None
-        space_for_render = None
-        for area in context.screen.areas:
-            if area.type != 'VIEW_3D':
-                continue
-            for space in area.spaces:
-                if space.type != 'VIEW_3D':
-                    continue
-                area_for_render = area
-                space_for_render = space
-                for r in area.regions:
-                    if r.type == 'WINDOW':
-                        region = r
-                        break
-                break
-            if area_for_render:
-                break
-
-        mlo_name = context.scene.mlo_name.strip()
-
+        addon = context.preferences.addons.get(__package__)
+        prefs = addon.preferences if addon else None
         floor_cameras = active_floor_cameras(scene)
         expected_ids = list(scene.get('_gtaminimap_floor_ids', [0]))
-        if len(floor_cameras) != len(expected_ids):
+        if not floor_cameras or len(floor_cameras) != len(expected_ids):
             self.report({'WARNING'}, 'Minimap cameras are missing. Please run Refresh Minimap Mode first.')
             return {'CANCELLED'}
-        scene.has_basement = -1 in expected_ids
-        self._first_svg_index = floor_cameras[0][2]
 
-        floor_data = []
-        result = {'FINISHED'}
-        for _, cam_obj, svg_index, character_id in floor_cameras:
-            try:
-                context.scene.camera = cam_obj
-            except Exception:
-                pass
+        screen = context.screen
+        area = next((area for area in screen.areas if area.type == 'VIEW_3D'), None) if screen else None
+        region = next((r for r in area.regions if r.type == 'WINDOW'), None) if area else None
+        space = area.spaces.active if area else None
+        if region is None or space.region_3d is None or space.region_3d.view_perspective != 'CAMERA':
+            self.report({'WARNING'}, "Enable Toggle Camera View before making a shot.")
+            return {'CANCELLED'}
+        viewport = area, region, space
 
-            cam_name = getattr(cam_obj, 'name', '')
-            if cam_name == 'MinimapCam_basement':
-                filename = f"minimap_basement_{mlo_name}.png" if mlo_name else f"minimap_{timestamp}.png"
-            elif cam_name == 'MinimapCam_1floor':
-                filename = f"minimap_1floor_{mlo_name}.png" if mlo_name else f"minimap_{timestamp}.png"
-            elif cam_name == 'MinimapCam_2floor':
-                filename = f"minimap_2floor_{mlo_name}.png" if mlo_name else f"minimap_{timestamp}.png"
-            elif cam_name == 'MinimapCam_3floor':
-                filename = f"minimap_3floor_{mlo_name}.png" if mlo_name else f"minimap_{timestamp}.png"
-            elif cam_name == 'MinimapCam_4floor':
-                filename = f"minimap_4floor_{mlo_name}.png" if mlo_name else f"minimap_{timestamp}.png"
-            else:
-                filename = f"minimap_{timestamp}.png"
+        mlo_name = scene.mlo_name.strip()
+        configured_path = getattr(prefs, 'output_path', '')
+        out_dir = Path(bpy.path.abspath(configured_path)) if configured_path else None
+        blend_fp = Path(bpy.data.filepath)
+        if out_dir is None or not out_dir.is_dir():
+            out_dir = blend_fp.parent if blend_fp.exists() else Path(__file__).parent
+        blend_name = blend_fp.stem or 'Untitled'
+        target_dir = out_dir.resolve() / f"Minimap_{blend_name}"
+        has_basement = -1 in expected_ids
 
-            out_path = target_dir / filename
-            scene.render.filepath = str(out_path)
+        try:
+            target_dir.mkdir(parents=True, exist_ok=True)
+            with tempfile.TemporaryDirectory(prefix='.minimap_', dir=target_dir, ignore_cleanup_errors=True) as folder:
+                work_dir = Path(folder)
+                floor_data = []
+                with temporary_render_settings(scene, map_resolution(prefs)):
+                    for index, (floor_id, camera, svg_index, character_id) in enumerate(floor_cameras):
+                        try:
+                            scene.camera = camera
+                            self.export_floor(context, prefs, work_dir, viewport, svg_index,
+                                              background_slot=not has_basement and index == 0)
+                        except Exception as exc:
+                            raise RuntimeError(f"FloorID {floor_id}: {exc}") from exc
+                        floor_data.append((character_id, camera.data.ortho_scale, camera))
 
-            result = self.export_floor(
-                context,
-                scene,
-                prefs,
-                target_dir,
-                out_path,
-                area_for_render,
-                region,
-                space_for_render,
-                svg_index,
-            )
+                floor_svgs = [work_dir / f'{svg_index}.svg' for _, _, svg_index, _ in floor_cameras]
+                if mlo_name:
+                    try:
+                        build_gfx(work_dir, mlo_name, floor_data, output_dir=target_dir)
+                    except Exception as exc:
+                        for svg in floor_svgs:
+                            try:
+                                svg.replace(target_dir / svg.name)
+                            except OSError as save_error:
+                                self.report({'WARNING'}, f'Could not retain {svg.name}: {save_error}')
+                        self.report({'ERROR'}, f'GFX export failed: {exc}.')
+                        return {'CANCELLED'}
 
-            if result != {'FINISHED'}:
-                return result
+                for svg in floor_svgs:
+                    destination = target_dir / svg.name
+                    if not mlo_name or getattr(prefs, 'keep_source_svg', True):
+                        svg.replace(destination)
+                    else:
+                        try:
+                            destination.unlink(missing_ok=True)
+                        except OSError as exc:
+                            self.report({'WARNING'}, f'Could not remove {destination.name}: {exc}')
+        except Exception as exc:
+            self.report({'ERROR'}, f'Minimap export failed: {exc}')
+            return {'CANCELLED'}
 
-            floor_data.append((character_id, cam_obj.data.ortho_scale, cam_obj))
-
-        svg_to_remove = []
-        if mlo_name and floor_data:
-            try:
-                build_gfx(target_dir, mlo_name, floor_data)
-            except Exception as e:
-                detail = str(e).rstrip(".")
-                self.report({'ERROR'}, f'GFX export failed: {detail}. Source SVG files were retained.')
-                return {'CANCELLED'}
-            if not getattr(prefs, 'keep_source_svg', True):
-                svg_to_remove.extend(svg_index for _, _, svg_index, _ in floor_cameras)
-
-        if not scene.has_basement:
-            svg_to_remove.append(1)
-        for svg_index in svg_to_remove:
-            svg_path = target_dir / f'{svg_index}.svg'
-            try:
-                svg_path.unlink(missing_ok=True)
-            except OSError as exc:
-                self.report({'WARNING'}, f'Could not remove {svg_path.name}: {exc}')
-
-        return result
+        # Previous versions could leave composite PNG previews in the output.
+        if mlo_name:
+            for _, camera, _, _ in floor_cameras:
+                filename = f"minimap_{camera.name.removeprefix('MinimapCam_')}_{mlo_name}.png"
+                if Path(filename).name == filename:
+                    try:
+                        (target_dir / filename).unlink(missing_ok=True)
+                    except OSError as exc:
+                        self.report({'WARNING'}, f'Could not remove old preview {filename}: {exc}')
+        return {'FINISHED'}
 
 
 class GTAMINIMAP_OT_exit_minimap_mode(bpy.types.Operator):
-    """Restore viewport display settings saved by Make Shot For Minimap"""
+    """Restore the settings saved before Refresh Minimap Mode"""
     bl_idname = "gtaminimap.exit_minimap_mode"
     bl_label = "Exit Minimap Mode"
     bl_options = {'REGISTER'}
 
     def execute(self, context):
-        # Restore only selected shading settings from the session backup saved in window_manager
-        wm = context.window_manager
-        wm_key = '_gtaminimap_view_backup_original'
-
-        saved = None
-        if wm_key in wm:
-            saved = wm[wm_key]
-        else:
-            # fallback to scene-level storage
-            saved = context.scene.get(wm_key)
-
-        if not saved:
-            self.report({'WARNING'}, "No minimap viewport state found.")
+        if not end_preview(context.scene):
+            self.report({'WARNING'}, "No minimap preview state found.")
             return {'CANCELLED'}
-
-        # saved is a list aligned with VIEW_3D spaces order; restore only specified shading fields
-        idx = 0
-        for area in context.screen.areas:
-            if area.type != 'VIEW_3D':
-                continue
-
-            for space in area.spaces:
-                if space.type != 'VIEW_3D':
-                    continue
-
-                if idx >= len(saved):
-                    break
-
-                sdata = saved[idx]
-                idx += 1
-
-                sh = getattr(space, 'shading', None)
-                if sh is not None and sdata:
-                    try:
-                        if sdata.get('light') is not None:
-                            sh.light = sdata.get('light')
-                    except Exception:
-                        pass
-
-                    try:
-                        if sdata.get('color_type') is not None:
-                            sh.color_type = sdata.get('color_type')
-                    except Exception:
-                        pass
-
-                    try:
-                        if sdata.get('background_type') is not None and hasattr(sh, 'background_type'):
-                            sh.background_type = sdata.get('background_type')
-                    except Exception:
-                        pass
-
-                    try:
-                        if sdata.get('background_color') is not None:
-                            col = sdata.get('background_color')
-                            # ensure 3-element RGB tuple where API expects
-                            if hasattr(sh, 'background_color'):
-                                sh.background_color = (col[0], col[1], col[2])
-                    except Exception:
-                        pass
-
-                    try:
-                        if sdata.get('show_backface_culling') is not None:
-                            sh.show_backface_culling = sdata.get('show_backface_culling')
-                    except Exception:
-                        pass
-
         self.report({'INFO'}, "Minimap mode disabled.")
         return {'FINISHED'}
 
@@ -1811,11 +1002,15 @@ class GTAMINIMAP_OT_apply_color_selected(bpy.types.Operator):
             self.report({'WARNING'}, "Please select one or more mesh objects.")
             return {'CANCELLED'}
 
+        preview = active_preview(context.scene)
+        color = _clamp_color_tuple(color)
         for obj in mesh_objs:
             try:
-                c = _clamp_color_tuple(color, length=4)
-                debug_print("render", f"[Render] Custom paint for {obj.name}: input={color}, applied={c}")
-                obj.color = (c[0], c[1], c[2], c[3])
+                debug_print("render", f"[Render] Custom paint for {obj.name}: applied={color}")
+                if preview is None:
+                    obj.color = color
+                else:
+                    preview.set_color(obj, color)
             except Exception:
                 pass
 
