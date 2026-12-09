@@ -11,8 +11,9 @@ import re
 import tempfile
 from xml.etree import ElementTree as ET
 from xml.sax.saxutils import escape
-from .floor_geometry import detect_floor_bounds, set_camera_world_height, set_camera_clipping
+from .floor_geometry import apply_floor_range, detect_floor_bounds
 from .camera_geometry import camera_vertical_range, fit_camera, temporary_mlo_visibility
+from .floor_cameras import floor_camera_name, floor_entries, linked_camera, prepare_floor_cameras
 from .preferences import map_resolution, background_options
 from .scene_visibility import hide_mlo_doors, hide_collisions
 from .scene_state import active_preview, begin_preview, end_preview, temporary_render_settings
@@ -186,15 +187,22 @@ def detect_floor_ids(scene):
     return floor_ids, None
 
 
-def floor_camera_name(floor_id):
-    return 'MinimapCam_basement' if floor_id == -1 else f'MinimapCam_{floor_id + 1}floor'
+def export_floor_ids(scene):
+    if scene.gtaminimap_floor_cameras:
+        return [entry.floor_id for entry in floor_entries(scene)]
+    return list(scene.get('_gtaminimap_floor_ids', [0]))
 
 
 def active_floor_cameras(scene):
-    floor_ids = list(scene.get('_gtaminimap_floor_ids', [0]))
+    floor_ids = export_floor_ids(scene)
+    entries = {entry.floor_id: entry for entry in floor_entries(scene)}
     cameras = []
     for floor_id in floor_ids:
-        obj = scene.objects.get(floor_camera_name(floor_id))
+        if floor_id in entries:
+            obj = linked_camera(scene, entries[floor_id])
+        else:
+            # Older .blend files can still export their named cameras before Refresh.
+            obj = scene.objects.get(floor_camera_name(floor_id))
         if obj is not None and obj.type == 'CAMERA':
             svg_index = 2 * floor_id + 3
             cameras.append((floor_id, obj, svg_index, svg_index))
@@ -614,6 +622,30 @@ def hierarchy_is_sollumz(hierarchy_objects):
     return any(object_is_sollumz(o) for o in hierarchy_objects)
 
 
+class GTAMINIMAP_OT_apply_floor_range(bpy.types.Operator):
+    bl_idname = 'gtaminimap.apply_floor_range'
+    bl_label = 'Apply Z Range'
+    bl_description = 'Set the selected floor camera to the saved visible Z range'
+    bl_options = {'REGISTER', 'UNDO'}
+
+    floor_id: bpy.props.IntProperty(options={'HIDDEN'})
+
+    def execute(self, context):
+        scene = context.scene
+        entry = next((entry for entry in floor_entries(scene) if entry.floor_id == self.floor_id), None)
+        camera = linked_camera(scene, entry) if entry is not None else None
+        if camera is None or entry.mode != 'MANUAL_Z':
+            self.report({'WARNING'}, 'Select a linked floor camera in Manual Z mode.')
+            return {'CANCELLED'}
+        try:
+            context.view_layer.update()
+            apply_floor_range(context, camera, entry.lower_z, entry.upper_z, manual=True)
+        except (ValueError, RuntimeError) as exc:
+            self.report({'WARNING'}, f'FloorID {entry.floor_id}. {exc}')
+            return {'CANCELLED'}
+        return {'FINISHED'}
+
+
 class GTAMINIMAP_OT_prepare_scene(bpy.types.Operator):
     """Refresh Minimap Mode"""
     bl_idname = "gtaminimap.prepare_scene"
@@ -636,46 +668,9 @@ class GTAMINIMAP_OT_prepare_scene(bpy.types.Operator):
         if warning:
             self.report({'WARNING'}, warning + ' Number of floors: 1.')
 
-        minimap_collection = bpy.data.collections.get("Minimap")
-        if minimap_collection is None:
-            minimap_collection = bpy.data.collections.new("Minimap")
-            context.scene.collection.children.link(minimap_collection)
-
-        # Create missing cameras; Stage 2 updates only reliable world-space heights.
-        first_camera = None
-
-        for floor in floor_ids:
-            cam_name = floor_camera_name(floor)
-            cam_obj = bpy.data.objects.get(cam_name)
-            if cam_obj is None:
-                cam_data = bpy.data.cameras.new(name=cam_name)
-                cam_data.type = 'ORTHO'
-
-                cam_obj = bpy.data.objects.new(cam_name, cam_data)
-                minimap_collection.objects.link(cam_obj)
-
-                cam_obj.location = (
-                    0.0,
-                    0.0,
-                    float(floor)
-                )
-
-                cam_obj.rotation_euler = (
-                    0.0,
-                    0.0,
-                    0.0
-                )
-
-                cam_obj.lock_rotation[0] = True
-                cam_obj.lock_rotation[1] = True
-                cam_obj.lock_rotation[2] = True
-
-            if first_camera is None or floor == 0:
-                first_camera = cam_obj
-
-        # Set first camera as active
-        if first_camera is not None:
-            context.scene.camera = first_camera
+        floor_settings = prepare_floor_cameras(context.scene, floor_ids)
+        context.scene.camera = next((entry.camera for entry in floor_settings if entry.floor_id == 0),
+                                    floor_settings[0].camera)
 
         # Fit against the same output dimensions used by Refresh and export.
         addon_entry = context.preferences.addons.get(__package__)
@@ -687,48 +682,47 @@ class GTAMINIMAP_OT_prepare_scene(bpy.types.Operator):
 
         height_warnings = []
         floor_bounds = {}
+        failed_ranges = set()
         log_scene = partial(debug_print, "scene")
         log_floor_detection = partial(debug_print, "floor_detection")
-        if not warning:
-            context.view_layer.update()
+        height_offset = getattr(prefs, 'camera_height_offset', 10.0)
+        context.view_layer.update()
+        if not warning and any(entry.mode == 'AUTO' for entry in floor_settings):
             try:
                 with temporary_mlo_visibility(context, log_scene):
                     floor_bounds, height_warnings = detect_floor_bounds(
-                        context, floor_ids, log_floor_detection, getattr(prefs, 'camera_height_offset', 10.0))
-                for floor_id, (lower, upper) in floor_bounds.items():
-                    camera = context.scene.objects.get(floor_camera_name(floor_id))
-                    if camera is None or camera.type != 'CAMERA':
-                        height_warnings.append(f"FloorID {floor_id}: minimap camera not found. Height unchanged.")
-                        continue
-                    camera_z = upper - getattr(prefs, 'camera_height_offset', 10.0) / 100 * (upper - lower)
-                    try:
-                        set_camera_world_height(camera, camera_z)
-                    except (ValueError, RuntimeError) as exc:
-                        height_warnings.append(f"FloorID {floor_id}: camera height unchanged: {exc}.")
-                        continue
-                    context.view_layer.update()
-                    try:
-                        set_camera_clipping(camera, lower, upper,
-                                            margin=getattr(prefs, 'camera_clipping_margin', 1.0))
-                    except (ValueError, RuntimeError) as exc:
-                        height_warnings.append(f"FloorID {floor_id}: camera clipping unchanged: {exc}.")
+                        context, floor_ids, log_floor_detection, height_offset)
             except Exception as exc:
                 height_warnings.append("Automatic camera height setup could not be completed. Check the MLO collision mesh.")
                 log_floor_detection(f"[Minimap heights] Analysis error: {exc}")
-            # Center and fit independently using each camera's actual clipping range,
-            # including a retained/manual range if height detection was unavailable.
-            context.view_layer.update()
-            for floor_id in floor_ids:
-                camera = context.scene.objects.get(floor_camera_name(floor_id))
-                if camera is None or camera.type != 'CAMERA':
+
+        for entry in floor_settings:
+            floor_id = entry.floor_id
+            manual = entry.mode == 'MANUAL_Z'
+            bounds = (entry.lower_z, entry.upper_z) if manual else floor_bounds.get(floor_id)
+            if bounds is None:
+                continue
+            try:
+                apply_floor_range(context, entry.camera, *bounds, manual=manual, height_offset=height_offset,
+                                  margin=getattr(prefs, 'camera_clipping_margin', 1.0))
+                floor_bounds[floor_id] = bounds
+            except (ValueError, RuntimeError) as exc:
+                failed_ranges.add(floor_id)
+                height_warnings.append(f"FloorID {floor_id}: camera range unchanged: {exc}.")
+
+        if not warning:
+            # If no automatic height was found, retain the camera's existing range for framing.
+            for entry in floor_settings:
+                floor_id = entry.floor_id
+                if floor_id in failed_ranges:
                     continue
                 try:
-                    fit_camera(context, camera, margin=getattr(prefs, 'ortho_scale_margin', 1.0))
+                    fit_camera(context, entry.camera, margin=getattr(prefs, 'ortho_scale_margin', 1.0))
                     context.view_layer.update()
                 except Exception as exc:
                     height_warnings.append(f"FloorID {floor_id}: camera X/Y and scale unchanged: {exc}.")
-            for message in height_warnings:
-                self.report({'WARNING'}, f"Number of floors: {len(floor_ids)}. {message}")
+        for message in height_warnings:
+            self.report({'WARNING'}, f"Number of floors: {len(floor_ids)}. {message}")
 
         bg_color = _clamp_color_tuple(getattr(prefs, 'background_color', (66.0/255.0,) * 3), length=3)
         preview.apply_shading(context.screen, bg_color)
@@ -889,7 +883,7 @@ class GTAMINIMAP_OT_make_shot(bpy.types.Operator):
         addon = context.preferences.addons.get(__package__)
         prefs = addon.preferences if addon else None
         floor_cameras = active_floor_cameras(scene)
-        expected_ids = list(scene.get('_gtaminimap_floor_ids', [0]))
+        expected_ids = export_floor_ids(scene)
         found_ids = {floor_id for floor_id, _, _, _ in floor_cameras}
         missing_ids = [str(floor_id) for floor_id in expected_ids if floor_id not in found_ids]
         if missing_ids:
@@ -977,8 +971,9 @@ class GTAMINIMAP_OT_make_shot(bpy.types.Operator):
 
         # Previous versions could leave composite PNG previews in the output.
         if mlo_name:
-            for _, camera, _, _ in floor_cameras:
-                filename = f"minimap_{camera.name.removeprefix('MinimapCam_')}_{mlo_name}.png"
+            for floor_id, _, _, _ in floor_cameras:
+                camera_suffix = floor_camera_name(floor_id).removeprefix('MinimapCam_')
+                filename = f"minimap_{camera_suffix}_{mlo_name}.png"
                 if Path(filename).name == filename:
                     try:
                         (target_dir / filename).unlink(missing_ok=True)
@@ -1097,6 +1092,7 @@ class GTAMINIMAP_OT_reset_colors(bpy.types.Operator):
         return {'FINISHED'}
 classes = (
     GTAMINIMAP_OT_prepare_scene,
+    GTAMINIMAP_OT_apply_floor_range,
     GTAMINIMAP_OT_make_shot,
     GTAMINIMAP_OT_apply_color_selected,
     GTAMINIMAP_OT_exit_minimap_mode,

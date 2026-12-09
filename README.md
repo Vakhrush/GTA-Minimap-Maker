@@ -177,6 +177,8 @@ If MLO or Room data is unavailable, Refresh reports the reason and uses one defa
 Check the Camera View for every detected floor. Automatic height detection is approximate. For the highest floor, the addon can use a downward-facing ceiling surface or estimate the height from previously detected floors, with a warning when an estimate is used.
 
 If needed, adjust camera position, **Orthographic Scale**, **Clip Start**, and **Clip End** manually. Running Refresh again recalculates the supported camera settings.
+
+**Floor Cameras** appears after Refresh creates or links at least one floor camera for the current MLO. Expand the section and select a FloorID to adjust its mode. **Auto** uses the detected floor range. **Manual Z** lets you set the bottom and top of the visible range in world coordinates. Click **Apply Z Range** to update that camera, or run Refresh to apply the saved range and fit the frame. The section stays available after **Exit Minimap Mode** while the MLO has linked floor cameras. Camera links and manual ranges are saved in the `.blend` file.
 For multi-floor interiors, adjust the cameras' Clip Start / Clip End settings if necessary to prevent lower floors from appearing in the camera view. If unwanted details appear in the final .svg file, it means the camera has captured geometry from the floor below, and you need to reduce the Clip End distance.
 
 Keep the original downward-facing camera orientation and zero **Camera Shift**.

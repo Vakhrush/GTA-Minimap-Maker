@@ -13,7 +13,7 @@ bl_info = {
 import bpy
 
 from bpy.props import StringProperty, BoolProperty
-from . import operator, panel, preferences, scene_state
+from . import floor_cameras, operator, panel, preferences, scene_state
 
 
 modules = (operator, panel, preferences)
@@ -22,7 +22,8 @@ modules = (operator, panel, preferences)
 def register():
     bpy.types.Scene.mlo_name = StringProperty(
         name="MLO Name",
-        default=""
+        default="",
+        update=floor_cameras.remember_camera_mlo,
     )
 
     bpy.types.Scene.has_basement = BoolProperty(
@@ -30,6 +31,7 @@ def register():
         default=False
     )
 
+    floor_cameras.register()
     for mod in modules:
         if hasattr(mod, "classes"):
             for cls in mod.classes:
@@ -50,6 +52,7 @@ def unregister():
         if hasattr(mod, "classes"):
             for cls in reversed(mod.classes):
                 bpy.utils.unregister_class(cls)
+    floor_cameras.unregister()
 
 
 if __name__ == "__main__":

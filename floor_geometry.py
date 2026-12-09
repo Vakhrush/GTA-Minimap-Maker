@@ -260,6 +260,16 @@ def set_camera_world_height(camera, height):
     camera.location = target - camera.delta_location
 
 
+def _validate_clipping_camera(camera):
+    if camera.data.type != 'ORTHO':
+        raise ValueError('an orthographic camera is required')
+    if camera.constraints or camera.animation_data or camera.data.animation_data:
+        raise ValueError('the camera has constraints or animation')
+    up = camera.matrix_world.to_3x3().col[2]
+    if up.length <= 1e-12 or (up.normalized().z < 1.0 - 1e-8):
+        raise ValueError('the camera must point vertically downward')
+
+
 def set_camera_clipping(camera, lower, upper, debug=None, margin=1.0):
     """Clip from the actual camera position to the configured margin below its floor.
 
@@ -268,13 +278,7 @@ def set_camera_clipping(camera, lower, upper, debug=None, margin=1.0):
     the camera's actual setback from UpperZ.
     The caller updates the dependency graph before reading matrix_world here.
     """
-    if camera.data.type != 'ORTHO':
-        raise ValueError('an orthographic camera is required')
-    if camera.constraints or camera.animation_data or camera.data.animation_data:
-        raise ValueError('the camera has constraints or animation')
-    up = camera.matrix_world.to_3x3().col[2]
-    if up.length <= 1e-12 or (up.normalized().z < 1.0 - 1e-8):
-        raise ValueError('the camera must point vertically downward')
+    _validate_clipping_camera(camera)
     height = upper - lower
     camera_z = camera.matrix_world.translation.z
     if not all(math.isfinite(v) for v in (lower, upper, camera_z)) or not lower < camera_z < upper:
@@ -290,3 +294,39 @@ def set_camera_clipping(camera, lower, upper, debug=None, margin=1.0):
         debug(f"[Minimap clipping] Camera: {camera.name}; floor height={height:.4f}, camera Z={camera_z:.4f}, "
               f"clip_start={clip_start:.4f}, clip_end={clip_end:.4f}, "
               f"visible Z=[{camera_z - clip_end:.4f}, {camera_z - clip_start:.4f}]")
+
+
+def apply_floor_range(context, camera, lower, upper, *, manual=False, height_offset=10.0, margin=1.0):
+    """Apply the height and clipping together, keeping the old camera on failure."""
+    if not all(math.isfinite(z) for z in (lower, upper)) or lower >= upper:
+        raise ValueError('Bottom Z must be below Top Z')
+    old_location = camera.location.copy()
+    old_clips = camera.data.clip_start, camera.data.clip_end
+    try:
+        if manual:
+            _validate_clipping_camera(camera)
+            near_prop = camera.data.bl_rna.properties['clip_start']
+            far_prop = camera.data.bl_rna.properties['clip_end']
+            camera_z = camera.matrix_world.translation.z
+            if camera_z - upper < near_prop.hard_min:
+                # Allow for the minimum near clip and float rounding at large Z.
+                gap = max(0.01, near_prop.hard_min * 2, abs(upper) * 1e-6)
+                set_camera_world_height(camera, upper + gap)
+                context.view_layer.update()
+                camera_z = camera.matrix_world.translation.z
+            near, far = camera_z - upper, camera_z - lower
+            if not (near_prop.hard_min <= near < far <= far_prop.hard_max
+                    and near <= near_prop.hard_max and far >= far_prop.hard_min):
+                raise ValueError('the requested Z range is outside camera clipping limits')
+            camera.data.clip_start, camera.data.clip_end = near, far
+            if camera.data.clip_start >= camera.data.clip_end:
+                raise ValueError('the requested Z range is too narrow for the current camera height')
+        else:
+            set_camera_world_height(camera, upper - height_offset / 100 * (upper - lower))
+            context.view_layer.update()
+            set_camera_clipping(camera, lower, upper, margin=margin)
+    except Exception:
+        camera.location = old_location
+        camera.data.clip_start, camera.data.clip_end = old_clips
+        context.view_layer.update()
+        raise
