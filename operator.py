@@ -14,7 +14,7 @@ from xml.sax.saxutils import escape
 from .floor_geometry import detect_floor_bounds, set_camera_world_height, set_camera_clipping
 from .camera_geometry import camera_vertical_range, fit_camera, temporary_mlo_visibility
 from .preferences import map_resolution, background_options
-from .scene_visibility import hide_portal_entities, hide_collisions
+from .scene_visibility import hide_mlo_doors, hide_collisions
 from .scene_state import active_preview, begin_preview, end_preview, temporary_render_settings
 from .svg_outline import outline_path
 
@@ -761,7 +761,7 @@ class GTAMINIMAP_OT_prepare_scene(bpy.types.Operator):
             with preview.track_visibility(context.view_layer):
                 if hide_doors:
                     try:
-                        for message in hide_portal_entities(context, log_scene):
+                        for message in hide_mlo_doors(context, log_scene):
                             self.report({'WARNING'}, message)
                     except Exception as exc:
                         self.report({'WARNING'}, f'Doors could not be hidden: {exc}')

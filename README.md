@@ -128,7 +128,10 @@ Enabled by default. Runs Sollumz **Hide Collisions** as the final scene operatio
 
 ### Hide doors
 
-Enabled by default. Hides objects linked to MLO entities with a valid portal assignment, including their children. This uses portal assignments rather than object names, so it applies to all matching portal-linked entities. It does not delete objects or change YTYP assignments.
+Enabled by default. An MLO entity's linked object and its children are hidden if either of these conditions applies.
+
+- Its YTYP archetype has the **Normal Door**, **Garage Door**, or **Sliding Door** special attribute.
+- It is assigned to a valid MLO portal and its **Static entity** flag is off.
 
 ### Keep Source SVG Files
 

@@ -3,13 +3,17 @@
 import bpy
 
 
-def hide_portal_entities(context, debug):
+DOOR_ATTRIBUTES = {'IS_NORMAL_DOOR', 'IS_GARAGE_DOOR', 'IS_SLIDING_DOOR'}
+
+
+def hide_mlo_doors(context, debug):
     name = context.scene.mlo_name.strip()
-    matches = [a for ytyp in getattr(context.scene, 'ytyps', ()) for a in ytyp.archetypes
-               if a.type == 'sollumz_archetype_mlo' and a.name == name]
+    archetypes = [archetype for ytyp in getattr(context.scene, 'ytyps', ()) for archetype in ytyp.archetypes]
+    matches = [a for a in archetypes if a.type == 'sollumz_archetype_mlo' and a.name == name]
     if len(matches) != 1:
         return ['Doors were not hidden: a unique MLO archetype matching MLO Name is required.']
     archetype = matches[0]
+    door_archetypes = {a.name.casefold() for a in archetypes if a.name and a.special_attribute in DOOR_ATTRIBUTES}
     portal_ids = {str(portal.id) for portal in archetype.portals if portal.id >= 0}
     hidden = set()
     warnings = []
@@ -18,12 +22,17 @@ def hide_portal_entities(context, debug):
         # Reading the RNA enum invokes an owner/cache lookup that can update YTYP.
         # Read its saved IDProperty directly, without invoking that callback.
         portal_id = str(entity.get('attached_portal_id', -1))
-        if portal_id == '-1' or portal_id not in portal_ids:
+        if entity.archetype_name.casefold() in door_archetypes:
+            reason = 'door archetype'
+        elif portal_id in portal_ids and not entity.flags.flag6:  # Sollumz's Static entity flag
+            reason = f'non-static entity attached to portal {portal_id}'
+        else:
             continue
         root = entity.linked_object
         if root is None:
-            debug(f'[Minimap doors] Portal {portal_id}: no linked object')
+            debug(f'[Minimap doors] {entity.archetype_name} ({reason}): no linked object')
             continue
+        debug(f'[Minimap doors] {root.name}: {reason}')
         for obj in (root, *root.children_recursive):
             if obj.name in hidden or obj.name not in context.view_layer.objects:
                 continue
@@ -33,7 +42,7 @@ def hide_portal_entities(context, debug):
                 obj.hide_set(True, view_layer=context.view_layer)
                 hidden.add(obj.name)
             except RuntimeError as exc:
-                warnings.append(f"Could not hide portal entity object '{obj.name}': {exc}")
+                warnings.append(f"Could not hide door object '{obj.name}': {exc}")
     debug(f'[Minimap doors] Hidden objects: {sorted(hidden)}')
     return warnings
 

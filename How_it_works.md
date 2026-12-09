@@ -11,7 +11,7 @@ When you first use the addon, specify the path to JPEXS and the output path for 
 In the addon panel, click **Refresh minimap**. The addon will automatically do the following:
 
 - Switch the view to shade, recolor all entities to the prop color used on vanilla GTA minimaps, change the viewport background to the wall or background color used on GTA minimaps, and try to find the shell through Sollumz and color it as well. Cavity and shadows will be disabled, and the lighting will switch to flat to match GTA minimaps as closely as possible.
-- Hide collisions through Sollumz and hide doors (all props attached to portals). You can disable this in the addon settings if you prefer.
+- Hide collisions through Sollumz. **Hide doors** hides objects linked to MLO entities whose archetype has **Normal Door**, **Garage Door**, or **Sliding Door**, and objects linked to entities attached to a valid portal with **Static entity** turned off. Both options are available in the add-on preferences.
 - Find the MLO and fill in **MLO name** automatically. If this does not happen, enter it manually and click **Refresh minimap** again.
 - Analyze the Rooms in the YTYP in Sollumz and count the floors.
 - Create cameras according to the number of floors and position them at the appropriate floor heights. Height calculation uses the detected MLO: collision materials attached to Rooms (and Rooms are, of course, associated with floors) are used to identify surfaces and calculate the distance between them. An average is used if the interior has changes in elevation. If the height of a floor cannot be calculated, the height of already known floors is used as a last resort.
