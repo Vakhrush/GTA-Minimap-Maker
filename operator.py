@@ -3,6 +3,8 @@ import locale
 import math
 import os
 import subprocess
+
+import numpy as np
 from datetime import datetime
 from functools import partial
 from pathlib import Path
@@ -447,58 +449,43 @@ def get_object_hierarchy(root_object):
     return [root_object, *root_object.children_recursive]
 
 
-def _clear_background_pixels(png_path, background):
-    """Make pixels matching the render background transparent."""
-    image = bpy.data.images.load(str(png_path))
-    try:
-        if image.channels < 4:
-            return
-        pixels = list(image.pixels[:])
-        changed = False
-        for index in range(0, len(pixels), image.channels):
-            if (pixels[index + 3] != 0.0 and
-                    abs(pixels[index] - background[0]) <= 1e-6 and
-                    abs(pixels[index + 1] - background[1]) <= 1e-6 and
-                    abs(pixels[index + 2] - background[2]) <= 1e-6):
-                pixels[index + 3] = 0.0
-                changed = True
-        if changed:
-            image.pixels[:] = pixels
-            image.save()
-    finally:
-        bpy.data.images.remove(image)
-
-
-def _save_potrace_ready(png_path, out_path, bg_color):
-    """Write a binary PBM mask from a Blender image, top row first."""
+def _save_potrace_ready(png_path, out_path, bg_color, *, transparency_background=None):
+    """Write a top-down PBM and report whether it contains any foreground pixels."""
     image = bpy.data.images.load(str(png_path))
     try:
         width, height = image.size
         channels = image.channels
         if not width or not height or channels < 3:
             raise ValueError(f"Invalid render image: {png_path.name}")
-        pixels = image.pixels[:]
-        with out_path.open('wb') as stream:
-            stream.write(f"P4\n{width} {height}\n".encode('ascii'))
-            row = bytearray((width + 7) // 8)
-            for y in reversed(range(height)):
-                for x in range(width):
-                    index = (y * width + x) * channels
-                    if channels >= 4:
-                        present = pixels[index + 3] > 0.5
-                    else:
-                        present = (
-                            abs(pixels[index] - bg_color[0]) > 1e-6 or
-                            abs(pixels[index + 1] - bg_color[1]) > 1e-6 or
-                            abs(pixels[index + 2] - bg_color[2]) > 1e-6
-                        )
-                    if x % 8 == 0:
-                        row[x // 8] = 0
-                    if present:
-                        row[x // 8] |= 0x80 >> (x % 8)
-                stream.write(row)
+        depth = image.depth
+        pixels = np.empty((height, width, channels), dtype=np.float32)
+        image.pixels.foreach_get(pixels.reshape(-1))
     finally:
         bpy.data.images.remove(image)
+
+    # Blender exposes opaque RGB PNGs as RGBA pixels with a synthesized alpha.
+    # Their original save/reload path discarded the alpha from background cleanup.
+    compare_background = channels < 4 or depth not in (24, 48, 96)
+    color = transparency_background if channels >= 4 and transparency_background is not None else bg_color
+    background = np.asarray(color[:3], dtype=np.float64)
+    has_foreground = False
+    with out_path.open('wb') as stream:
+        stream.write(f"P4\n{width} {height}\n".encode('ascii'))
+        # Process short bands to bound the temporary RGB and mask arrays.
+        for top in range(height, 0, -128):
+            band = pixels[max(0, top - 128):top][::-1]
+            foreground = band[..., 3] > 0.5 if channels >= 4 else None
+            if foreground is None or (compare_background and foreground.any()):
+                delta = band[..., :3] - background
+                np.abs(delta, out=delta)
+                different_color = np.any(delta > 1e-6, axis=-1)
+                if foreground is None:
+                    foreground = different_color
+                else:
+                    foreground &= different_color
+            has_foreground = has_foreground or bool(foreground.any())
+            stream.write(np.packbits(foreground, axis=1, bitorder='big').tobytes())
+    return has_foreground, (width, height)
 
 
 def run_potrace(pbm_path, svg_path):
@@ -556,25 +543,35 @@ def merge_svg_layers(svg_files, output_svg):
         viewbox = root.get('viewBox', viewbox)
         all_groups.extend(re.findall(r"<g.*?</g>", content, flags=re.DOTALL))
 
+    root = _write_svg_groups(output_svg, viewbox, all_groups)
+    debug_print("svg", f"[SVG] Merged: {output_svg}")
+    return root
+
+
+def _write_svg_groups(output_svg, viewbox, groups):
     content = (
         '<?xml version="1.0" encoding="UTF-8"?>\n'
         '<svg xmlns="http://www.w3.org/2000/svg"\n'
         f'viewBox="{viewbox}">\n'
-        + ''.join(f'{group}\n' for group in all_groups)
+        + ''.join(f'{group}\n' for group in groups)
         + '</svg>\n'
     )
     root = ET.fromstring(content)
     output_svg.write_text(content, encoding="utf-8")
-    debug_print("svg", f"[SVG] Merged: {output_svg}")
     return root
+
+
+def write_solid_background(svg_path, size, color):
+    width, height = size
+    group = (f'<g fill="{svg_color_to_hex(color)}" stroke="none">'
+             f'<path d="M0 0H{width}V{height}H0Z"/></g>')
+    _write_svg_groups(svg_path, f'0 0 {width} {height}', [group])
 
 
 def add_shell_walls(shell_svg, walls_svg, thickness, color):
     """Bake the outward shell stroke into filled vector geometry for GFX."""
     if thickness <= 0.0:
         return
-    if not shell_svg.exists() or not walls_svg.exists():
-        raise ValueError('Shell/walls SVG is missing; cannot create shell walls')
     root = ET.fromstring(shell_svg.read_text(encoding='utf-8'))
     additions = []
     for group in root.findall('.//{*}g'):
@@ -590,9 +587,14 @@ def add_shell_walls(shell_svg, walls_svg, thickness, color):
                 filled.set('transform', group.get('transform'))
             ET.SubElement(filled, 'path', {'d': data, 'fill-rule': 'nonzero'})
             additions.append(ET.tostring(filled, encoding='unicode'))
-    content = walls_svg.read_text(encoding='utf-8')
-    content = content.replace('</svg>', ''.join(additions) + '</svg>')
-    walls_svg.write_text(content, encoding='utf-8')
+    if not additions:
+        return
+    if walls_svg.is_file():
+        content = walls_svg.read_text(encoding='utf-8')
+        content = content.replace('</svg>', ''.join(additions) + '</svg>')
+        walls_svg.write_text(content, encoding='utf-8')
+    else:
+        _write_svg_groups(walls_svg, root.get('viewBox', '0 0 2048 2048'), additions)
     debug_print("svg", f'[SVG] Added filled shell walls: {walls_svg}')
 
 
@@ -773,7 +775,7 @@ class GTAMINIMAP_OT_make_shot(bpy.types.Operator):
     bl_label = "Make Shot"
     bl_options = {'REGISTER'}
 
-    def render_layer(self, context, viewport, visibility, members, png_path, transparent, background=None):
+    def render_layer(self, context, viewport, visibility, members, png_path, background=None):
         area, region, space = viewport
         render = context.scene.render
         shading = space.shading
@@ -781,8 +783,8 @@ class GTAMINIMAP_OT_make_shot(bpy.types.Operator):
         changed_visibility = []
         try:
             render.filepath = str(png_path)
-            render.image_settings.color_mode = 'RGBA' if transparent else 'RGB'
-            render.film_transparent = transparent
+            render.image_settings.color_mode = 'RGBA'
+            render.film_transparent = True
             if background is not None:
                 shading.background_color = background
 
@@ -815,7 +817,7 @@ class GTAMINIMAP_OT_make_shot(bpy.types.Operator):
             'shell': shell_color,
             'entity': entity_color,
         }
-        members = {name: set() for name in ('shell', 'entity', 'walls', 'custom', 'background')}
+        members = {name: set() for name in ('shell', 'entity', 'walls', 'custom')}
         visibility = {obj: obj.hide_viewport for obj in scene.objects}
         for obj in visibility:
             if obj.type not in ('MESH', 'CURVE', 'SURFACE', 'META', 'EMPTY'):
@@ -828,7 +830,7 @@ class GTAMINIMAP_OT_make_shot(bpy.types.Operator):
                 members['custom'].add(obj)
 
         layer_names = (['background'] if fill_background else []) + ['shell', 'entity', 'walls', 'custom']
-        output_colors = dict(layer_colors, background=bg_color, custom=(1.0, 1.0, 1.0, 1.0))
+        output_colors = dict(layer_colors, custom=(1.0, 1.0, 1.0, 1.0))
         previous_gizmo = space.show_gizmo
         previous_overlays = space.overlay.show_overlays
         try:
@@ -836,44 +838,68 @@ class GTAMINIMAP_OT_make_shot(bpy.types.Operator):
             space.overlay.show_overlays = False
             with tempfile.TemporaryDirectory(prefix=f"svg_{svg_index}_", dir=work_dir, ignore_cleanup_errors=True) as folder:
                 layer_dir = Path(folder)
-                for layer in layer_names:
+                svg_layers = {}
+                frame_size = None
+                for layer, objects in members.items():
+                    if not objects:
+                        debug_print("render", f"[Render] Skipped {layer} (no objects)")
+                        continue
                     png_path = layer_dir / f"{layer}.png"
                     pbm_path = layer_dir / f"{layer}.pbm"
                     svg_path = layer_dir / f"{layer}.svg"
-                    transparent = layer != 'background'
                     background = (1.0, 0.0, 1.0) if layer == 'walls' else None
                     stage = "OpenGL render"
                     try:
                         debug_print("render", f"[Render] Rendering {layer}: {png_path}")
-                        self.render_layer(context, viewport, visibility, members[layer], png_path, transparent, background)
+                        self.render_layer(context, viewport, visibility, objects, png_path, background)
                         stage = "PNG to PBM"
-                        if transparent:
-                            _clear_background_pixels(png_path, background or bg_color)
-                        _save_potrace_ready(png_path, pbm_path, bg_color)
+                        has_foreground, frame_size = _save_potrace_ready(
+                            png_path, pbm_path, bg_color, transparency_background=background,
+                        )
+                        if not has_foreground:
+                            debug_print("svg", f"[Potrace] Skipped {layer} (empty mask)")
+                            continue
                         stage = "Potrace"
                         if not run_potrace(pbm_path, svg_path):
                             raise RuntimeError("No SVG was produced")
                         stage = "SVG color"
                         recolor_svg(svg_path, output_colors[layer])
-                        # Catch invalid layer XML here so the error identifies the layer.
                         if ET.parse(svg_path).getroot().tag.rsplit('}', 1)[-1] != 'svg':
                             raise ValueError("Potrace output does not contain an SVG")
+                        svg_layers[layer] = svg_path
                     except Exception as exc:
                         raise RuntimeError(f"{layer} layer ({stage}): {exc}") from exc
 
-                if shell_background:
+                if shell_background and 'shell' in svg_layers:
                     try:
-                        add_shell_walls(layer_dir / 'shell.svg', layer_dir / 'walls.svg',
+                        walls_svg = layer_dir / 'walls.svg'
+                        add_shell_walls(svg_layers['shell'], walls_svg,
                                         float(getattr(prefs, 'wall_thickness', 0.001)), bg_color)
+                        if walls_svg.is_file():
+                            svg_layers['walls'] = walls_svg
                     except Exception as exc:
                         raise RuntimeError(f"walls layer (shell outline): {exc}") from exc
 
+                if fill_background:
+                    if frame_size is None:
+                        render = scene.render
+                        percentage = render.resolution_percentage
+                        frame_size = (max(1, render.resolution_x * percentage // 100),
+                                      max(1, render.resolution_y * percentage // 100))
+                    background_svg = layer_dir / 'background.svg'
+                    write_solid_background(background_svg, frame_size, bg_color)
+                    svg_layers['background'] = background_svg
+                    debug_print("svg", f"[SVG] Generated solid background at {frame_size[0]} × {frame_size[1]}")
+
                 final_svg = work_dir / f'{svg_index}.svg'
-                root = merge_svg_layers([layer_dir / f'{layer}.svg' for layer in layer_names], final_svg)
+                root = merge_svg_layers([svg_layers[layer] for layer in layer_names if layer in svg_layers], final_svg)
                 if root.find('.//{*}path') is None:
                     raise RuntimeError("Merged SVG contains no visible geometry.")
                 if background_slot:
-                    merge_svg_layers([layer_dir / 'background.svg'] if fill_background else [], work_dir / '1.svg')
+                    if fill_background:
+                        shutil.copyfile(svg_layers['background'], work_dir / '1.svg')
+                    else:
+                        merge_svg_layers([], work_dir / '1.svg')
         finally:
             space.show_gizmo = previous_gizmo
             space.overlay.show_overlays = previous_overlays

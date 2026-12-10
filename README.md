@@ -200,7 +200,7 @@ Click **Create GFX**. Before rendering, the addon checks the floor cameras, outp
 
 Clear **MLO Name** to use **Export SVG Only**. This saves the numbered floor SVGs even when **Keep Source SVG Files** is disabled. SVG export works without JPEXS.
 
-For each active floor, the addon renders temporary layers, converts them to SVG with Potrace, and merges them into a numbered floor SVG. It then uses JPEXS to import the floor shapes into the GFX template and configure the MLO name, hash, scale, and placement.
+For each active floor, the addon renders layers with objects and reads each PNG into a packed PBM mask. Potrace traces masks with visible pixels. **Fill Background** creates a solid SVG layer directly, and the automatic shell outline can be generated without a separate walls render. JPEXS imports the merged floor SVGs into the GFX template and applies the MLO name, hash, scale, and placement.
 
 Only cameras corresponding to the current detected FloorIDs are used. Older unused minimap cameras are not exported.
 
