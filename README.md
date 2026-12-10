@@ -135,7 +135,7 @@ Enabled by default. An MLO entity's linked object and its children are hidden if
 
 ### Keep Source SVG Files
 
-Enabled by default. Keeps the numbered floor SVG files alongside the GFX. Disable it to remove the current export's floor SVG files after a successful GFX build. If the GFX build fails, the source SVG files are retained.
+Enabled by default. Keeps the numbered floor SVG files alongside the GFX. Disable it to remove the current export's floor SVG files after a successful GFX build. All floors and the optional GFX are built before publication. A render or GFX build failure preserves the previous export.
 
 ### Debug Info
 

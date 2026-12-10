@@ -414,6 +414,39 @@ def build_gfx(target_dir, mlo_name, floor_data, *, output_dir=None):
     debug_print("gfx", f"[GFX] Created: {final_gfx}")
 
 
+def publish_export(target_dir, outputs, removals):
+    backup = target_dir / ".minimap_publish"
+    try:
+        backup.mkdir()
+    except FileExistsError as exc:
+        raise RuntimeError(f"Another export is publishing or recovery is needed in {backup}") from exc
+    originals = []
+    installed = []
+    try:
+        for name in [path.name for path in outputs] + removals:
+            dest = target_dir / name
+            if dest.is_symlink() or (dest.exists() and not dest.is_file()):
+                raise OSError(f"Expected a regular file: {dest}")
+            if dest.exists():
+                dest.replace(backup / name)
+                originals.append(name)
+        for path in outputs:
+            path.replace(target_dir / path.name)
+            installed.append(path.name)
+    except Exception:
+        try:
+            for name in reversed(installed):
+                if name not in originals:
+                    (target_dir / name).unlink()
+            for name in reversed(originals):
+                (backup / name).replace(target_dir / name)
+        except OSError as exc:
+            raise RuntimeError(f"Rollback incomplete. Recover previous files from {backup}: {exc}") from exc
+        backup.rmdir()
+        raise
+    shutil.rmtree(backup)
+
+
 def _clamp_color_tuple(col, length=4):
     """Ensure color tuple components are within 0.0-1.0 and return requested length."""
     if col is None:
@@ -970,27 +1003,19 @@ class GTAMINIMAP_OT_make_shot(bpy.types.Operator):
                         floor_data.append((character_id, camera.data.ortho_scale, camera))
 
                 floor_svgs = [work_dir / f'{svg_index}.svg' for _, _, svg_index, _ in floor_cameras]
+                outputs = []
+                removals = []
                 if mlo_name:
                     try:
-                        build_gfx(work_dir, mlo_name, floor_data, output_dir=target_dir)
+                        build_gfx(work_dir, mlo_name, floor_data, output_dir=work_dir)
                     except Exception as exc:
-                        for svg in floor_svgs:
-                            try:
-                                svg.replace(target_dir / svg.name)
-                            except OSError as save_error:
-                                self.report({'WARNING'}, f'Could not retain {svg.name}: {save_error}')
-                        self.report({'ERROR'}, f'GFX export failed: {exc}.')
-                        return {'CANCELLED'}
-
-                for svg in floor_svgs:
-                    destination = target_dir / svg.name
-                    if not mlo_name or getattr(prefs, 'keep_source_svg', True):
-                        svg.replace(destination)
-                    else:
-                        try:
-                            destination.unlink(missing_ok=True)
-                        except OSError as exc:
-                            self.report({'WARNING'}, f'Could not remove {destination.name}: {exc}')
+                        raise RuntimeError(f'GFX export failed: {exc}') from exc
+                    outputs.append(work_dir / f"int{joaat(mlo_name)}.gfx")
+                if not mlo_name or getattr(prefs, 'keep_source_svg', True):
+                    outputs.extend(floor_svgs)
+                else:
+                    removals.extend(svg.name for svg in floor_svgs)
+                publish_export(target_dir, outputs, removals)
         except Exception as exc:
             self.report({'ERROR'}, f'Minimap export failed: {exc}')
             return {'CANCELLED'}
