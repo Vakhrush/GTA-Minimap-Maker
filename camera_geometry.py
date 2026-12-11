@@ -86,6 +86,21 @@ def camera_vertical_range(camera):
     return camera_z - far, camera_z - near
 
 
+def validate_export_camera(camera):
+    """Check the evaluated camera without altering its transforms or projection."""
+    if camera.data.type != 'ORTHO':
+        raise ValueError('Use Orthographic projection.')
+    if any(abs(value) > 1e-6 for value in (camera.data.shift_x, camera.data.shift_y)):
+        raise ValueError('Set Camera Shift X and Y to zero.')
+    # The optical axis alone cannot detect rotation around the vertical axis.
+    for matrix, label in ((camera.matrix_basis, 'local'), (camera.matrix_world, 'world')):
+        basis = matrix.to_3x3().normalized()
+        if any(not math.isclose(basis[i][j], float(i == j), abs_tol=1e-6)
+               for i in range(3) for j in range(3)):
+            raise ValueError(f'Restore the original {label} camera rotation. Check Parent, Delta Transform and constraints.')
+    camera_vertical_range(camera)
+
+
 def visible_geometry_bounds(context, camera, debug):
     """Bounds of all visible MLO meshes inside clipping, independent of camera X/Y/scale.
 

@@ -94,10 +94,15 @@ with tempfile.TemporaryDirectory(dir=root / 'tests') as folder:
     prefs = SimpleNamespace(settings_version=2, background_enabled=True, background_mode='FILL')
     viewport = SimpleNamespace(show_gizmo=True, overlay=SimpleNamespace(show_overlays=True))
     # An empty scene has no render_layer method available, so an accidental render would fail.
-    current.GTAMINIMAP_OT_make_shot.export_floor(
-        SimpleNamespace(), SimpleNamespace(scene=scene), prefs, work, (None, None, viewport), 3, True,
-    )
-    assert current.ET.parse(work / '3.svg').getroot().get('viewBox') == '0 0 91 141'
-    assert (work / '1.svg').read_bytes() == (work / '3.svg').read_bytes()
+    try:
+        current.GTAMINIMAP_OT_make_shot.export_floor(
+            SimpleNamespace(), SimpleNamespace(scene=scene), prefs, work, (None, None, viewport), 3, True,
+        )
+    except RuntimeError as exc:
+        assert 'No visible geometry' in str(exc)
+    else:
+        raise AssertionError('background alone passed as floor geometry')
+    assert not (work / '1.svg').exists() and not (work / '3.svg').exists()
+    assert viewport.show_gizmo and viewport.overlay.show_overlays
 
 print('RASTER_MASK_TESTS_PASSED: byte-identical PBM at 8-bit and 16-bit, RGB/RGBA, odd widths, empty masks and solid backgrounds')

@@ -1,4 +1,4 @@
-"""Export contracts, including separately reported known defects."""
+"""Export contracts for camera validation, geometry and publication."""
 import importlib.util
 from itertools import combinations
 from pathlib import Path
@@ -26,14 +26,6 @@ scene.mlo_name = 'building'
 space = next(a.spaces.active for a in bpy.context.screen.areas if a.type == 'VIEW_3D')
 
 
-def known_issue(name, actual, expected, *, defect=True):
-    # Only the final comparison is expected to fail. Setup errors must propagate.
-    if actual == expected:
-        raise AssertionError(f'XPASS {name}: promote to a regression test')
-    assert actual == defect, (name, 'unexpected failure', actual)
-    print(f'XFAIL {name}: got {actual!r}, expected {expected!r}')
-
-
 def floors():
     mlo = NS(type='sollumz_archetype_mlo', name='building', rooms=[])
     data = NS(mlo_name='building', ytyps=[NS(archetypes=[mlo])])
@@ -41,6 +33,7 @@ def floors():
         for ids in combinations(range(-1, 4), size):
             mlo.rooms = [NS(floor_id=i, name=str(i)) for i in reversed(ids + ids)]
             assert op.detect_floor_ids(data) == (list(ids), None)
+            op.validate_export_floors(data, list(ids))
             addon.floor_cameras.prepare_floor_cameras(scene, ids)
             actual = op.active_floor_cameras(scene)
             assert [(i, svg, shape) for i, _, svg, shape in actual] == [
@@ -171,16 +164,46 @@ def preflight(camera, work):
     operator = op.GTAMINIMAP_OT_make_shot
     messages = []
     instance = NS(report=lambda level, message: messages.append(message))
+
+    def reject(reason):
+        messages.clear()
+        assert operator.execute(instance, bpy.context) == {'CANCELLED'}
+        assert reason in messages[-1] and not output.called, messages
+        if reason != 'Solid':
+            assert 'FloorID 0' in messages[-1] and camera.name in messages[-1]
+
     with patch.object(op, 'export_directory', side_effect=ValueError('reached output')) as output:
         camera.rotation_euler.x = 0.3
-        assert operator.execute(instance, bpy.context) == {'CANCELLED'}
-        assert 'rotation' in messages[-1] and not output.called
+        reject('rotation')
         camera.rotation_euler.x = 0
         camera.data.type = 'PERSP'
-        assert operator.execute(instance, bpy.context) == {'CANCELLED'}
-        known_issue('perspective camera reaches output', output.called, False)
+        reject('Orthographic')
+        assert camera.data.type == 'PERSP'
         camera.data.type = 'ORTHO'
+        parent = scene.objects['offset']
+        parent.rotation_euler.z = 0.25
+        camera.parent = parent
+        reject('world camera rotation')
+        camera.parent = None
+        camera.delta_rotation_euler.y = 0.1
+        reject('rotation')
+        camera.delta_rotation_euler.y = 0
+        constraint = camera.constraints.new('COPY_ROTATION')
+        constraint.target = parent
+        reject('world camera rotation')
+        camera.constraints.remove(constraint)
+        clip_end = camera.data.clip_end
+        camera.data.clip_end = camera.data.clip_start
+        reject('clipping')
+        camera.data.clip_end = clip_end
+        space.shading.type = 'WIREFRAME'
+        reject('Solid')
+        assert space.shading.type == 'WIREFRAME'
+        space.shading.type = 'SOLID'
+        assert operator.execute(instance, bpy.context) == {'CANCELLED'}
+        assert output.called and messages[-1] == 'reached output', messages
     scene.mlo_name = 'building'
+    print('CAMERA_PREFLIGHT_PASSED')
 
 
 def visibility(work):
@@ -205,16 +228,17 @@ def visibility(work):
     print('HIDDEN_MESH_PASSED')
     prefs.background_enabled, prefs.background_mode = True, 'FILL'
     empty_scene = bpy.data.scenes.new('no geometry')
-    try:
-        op.GTAMINIMAP_OT_make_shot.export_floor(
-            NS(), NS(scene=empty_scene), prefs, work, viewport, 7, False)
-    except RuntimeError as exc:
-        assert 'no visible geometry' in str(exc)
-        accepted = False
-    else:
-        assert ET.parse(work / '7.svg').find('.//{*}path') is not None
-        accepted = True
-    known_issue('background-only export', accepted, False)
+    for enabled, mode in ((True, 'FILL'), (True, 'SHELL'), (False, 'FILL')):
+        prefs.background_enabled, prefs.background_mode = enabled, mode
+        try:
+            op.GTAMINIMAP_OT_make_shot.export_floor(
+                NS(), NS(scene=empty_scene), prefs, work, viewport, 7, False)
+        except RuntimeError as exc:
+            assert 'No visible geometry' in str(exc)
+        else:
+            raise AssertionError('empty floor accepted')
+        assert not (work / '7.svg').exists()
+    print('EMPTY_FLOOR_PASSED')
 
 
 def source_isolation(work):

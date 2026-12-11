@@ -318,6 +318,17 @@ for obj, color in export_colors.items():
 # Source SVG cleanup is limited to this export and requires successful GFX.
 scene.mlo_name = 'fit_mlo'
 addon.floor_cameras.prepare_floor_cameras(scene, [0])
+# Room 1 still exists. Both GFX and SVG-only must reject the stale camera set.
+for name in ('fit_mlo', ''):
+    scene.mlo_name = name
+    reports = []
+    probe = SimpleNamespace(report=lambda level, message: reports.append(message))
+    with patch.object(addon.operator, 'export_directory') as output:
+        assert addon.operator.GTAMINIMAP_OT_make_shot.execute(probe, bpy.context) == {'CANCELLED'}
+        assert not output.called and 'Room FloorIDs [0, 1]' in reports[-1], reports
+        assert scene.mlo_name == name
+scene.mlo_name = 'fit_mlo'
+addon.floor_cameras.prepare_floor_cameras(scene, [0, 1])
 gfx_name = f'int{addon.operator.joaat(scene.mlo_name)}.gfx'
 for keep, fail in [(True, False), (False, False), (False, True), (True, True)]:
     prefs.keep_source_svg = keep
@@ -331,9 +342,10 @@ for keep, fail in [(True, False), (False, False), (False, True), (True, True)]:
         sources = target / 'Sources' / 'fit_mlo'
         sources.mkdir(parents=True)
         (sources / '3.svg').write_text('previous')
-        def fake_floor(context, prefs, work_dir, *args, **kwargs):
-            (work_dir / '3.svg').write_text('<svg/>')
-            (work_dir / '1.svg').write_text('<svg/>')
+        def fake_floor(context, prefs, work_dir, viewport, index, background_slot):
+            (work_dir / f'{index}.svg').write_text('<svg/>')
+            if background_slot:
+                (work_dir / '1.svg').write_text('<svg/>')
         def fake_gfx(work_dir, *args, output_dir):
             assert (work_dir / '3.svg').exists()
             if fail:

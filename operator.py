@@ -14,7 +14,7 @@ import tempfile
 from xml.etree import ElementTree as ET
 from xml.sax.saxutils import escape
 from .floor_geometry import apply_floor_range, detect_floor_bounds
-from .camera_geometry import camera_vertical_range, fit_camera, temporary_mlo_visibility
+from .camera_geometry import camera_vertical_range, fit_camera, temporary_mlo_visibility, validate_export_camera
 from .floor_cameras import floor_camera_name, floor_entries, linked_camera, prepare_floor_cameras
 from .preferences import map_resolution, background_options
 from .scene_visibility import hide_mlo_doors, hide_collisions
@@ -193,6 +193,24 @@ def export_floor_ids(scene):
     if scene.gtaminimap_floor_cameras:
         return [entry.floor_id for entry in floor_entries(scene)]
     return list(scene.get('_gtaminimap_floor_ids', [0]))
+
+
+def validate_export_floors(scene, floor_ids):
+    name = scene.mlo_name.strip() or scene.gtaminimap_last_camera_mlo
+    if not name:
+        return
+    matches = [a for ytyp in getattr(scene, 'ytyps', ()) for a in ytyp.archetypes
+               if a.type == 'sollumz_archetype_mlo' and a.name == name]
+    if len(matches) > 1:
+        raise ValueError(f'Multiple MLOs named {name}. Use a unique MLO Name and refresh.')
+    if not matches:
+        return  # Standalone camera setups do not require Sollumz.
+    current = sorted({room.floor_id for room in matches[0].rooms}) or [0]
+    if any(i < -1 or i > 3 for i in current):
+        raise ValueError(f'Unsupported Room FloorIDs {current}. Use -1 through 3 and refresh.')
+    if sorted(floor_ids) != current:
+        raise ValueError(f'{name}: Room FloorIDs {current} differ from camera FloorIDs {floor_ids}. '
+                         'Run Refresh Minimap Mode.')
 
 
 def active_floor_cameras(scene):
@@ -918,11 +936,18 @@ class GTAMINIMAP_OT_make_shot(bpy.types.Operator):
                             raise RuntimeError("No SVG was produced")
                         stage = "SVG color"
                         recolor_svg(svg_path, output_colors[layer])
-                        if ET.parse(svg_path).getroot().tag.rsplit('}', 1)[-1] != 'svg':
+                        traced = ET.parse(svg_path).getroot()
+                        if traced.tag.rsplit('}', 1)[-1] != 'svg':
                             raise ValueError("Potrace output does not contain an SVG")
+                        # Potrace can discard all foreground pixels as small specks.
+                        if not any(path.get('d', '').strip() for path in traced.iterfind('.//{*}path')):
+                            continue
                         svg_layers[layer] = svg_path
                     except Exception as exc:
                         raise RuntimeError(f"{layer} layer ({stage}): {exc}") from exc
+
+                if not svg_layers:
+                    raise RuntimeError("No visible geometry detected. Check camera position, clipping range and object visibility.")
 
                 if shell_background and 'shell' in svg_layers:
                     try:
@@ -935,11 +960,6 @@ class GTAMINIMAP_OT_make_shot(bpy.types.Operator):
                         raise RuntimeError(f"walls layer (shell outline): {exc}") from exc
 
                 if fill_background:
-                    if frame_size is None:
-                        render = scene.render
-                        percentage = render.resolution_percentage
-                        frame_size = (max(1, render.resolution_x * percentage // 100),
-                                      max(1, render.resolution_y * percentage // 100))
                     background_svg = layer_dir / 'background.svg'
                     write_solid_background(background_svg, frame_size, bg_color)
                     svg_layers['background'] = background_svg
@@ -947,7 +967,8 @@ class GTAMINIMAP_OT_make_shot(bpy.types.Operator):
 
                 final_svg = work_dir / f'{svg_index}.svg'
                 root = merge_svg_layers([svg_layers[layer] for layer in layer_names if layer in svg_layers], final_svg)
-                if root.find('.//{*}path') is None:
+                # The optional solid background contributes exactly one path.
+                if len(root.findall('.//{*}path')) <= int(fill_background):
                     raise RuntimeError("Merged SVG contains no visible geometry.")
                 if background_slot:
                     if fill_background:
@@ -973,12 +994,17 @@ class GTAMINIMAP_OT_make_shot(bpy.types.Operator):
             self.report({'WARNING'}, 'No floors are ready to export. Run Refresh Minimap Mode.')
             return {'CANCELLED'}
 
+        try:
+            validate_export_floors(scene, expected_ids)
+        except ValueError as exc:
+            self.report({'WARNING'}, str(exc))
+            return {'CANCELLED'}
+        depsgraph = context.evaluated_depsgraph_get()
         for floor_id, camera, _, _ in floor_cameras:
-            if abs(camera.data.shift_x) > 1e-6 or abs(camera.data.shift_y) > 1e-6:
-                self.report({'WARNING'}, f'Set Camera Shift X and Y to zero for FloorID {floor_id} ({camera.name}).')
-                return {'CANCELLED'}
-            if any(abs(angle) > 1e-6 for angle in camera.rotation_euler):
-                self.report({'WARNING'}, f'Restore the original camera rotation for FloorID {floor_id} ({camera.name}).')
+            try:
+                validate_export_camera(camera.evaluated_get(depsgraph))
+            except ValueError as exc:
+                self.report({'WARNING'}, f'FloorID {floor_id} ({camera.name}): {exc}')
                 return {'CANCELLED'}
 
         screen = context.screen
@@ -989,6 +1015,9 @@ class GTAMINIMAP_OT_make_shot(bpy.types.Operator):
         space = area.spaces.active if area else None
         if region is None or space.region_3d is None or space.region_3d.view_perspective != 'CAMERA':
             self.report({'WARNING'}, "Enable Toggle Camera View before making a shot.")
+            return {'CANCELLED'}
+        if space.shading.type != 'SOLID':
+            self.report({'WARNING'}, "Switch the 3D viewport to Solid shading before exporting.")
             return {'CANCELLED'}
         viewport = area, region, space
 

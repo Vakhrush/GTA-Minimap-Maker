@@ -162,6 +162,31 @@ def run():
         assert records_for(xml, 3) != records_for(other_doc, 3)
         print('TWO_MLO_IMPORTS_PASSED', flush=True)
 
+        # Try to overwrite the second interior with a changed first floor and
+        # an empty upper floor. The previously published files must survive.
+        def snapshot():
+            return {p.relative_to(output): p.read_bytes() for p in output.rglob('*') if p.is_file()}
+
+        before = snapshot()
+        cube.scale.x = 1.5
+        upper = addon.floor_cameras.prepare_floor_cameras(scene, [0, 1])[1].camera
+        upper.location = (100, 100, 10)
+        upper.data.clip_end = 12
+        upper.data.ortho_scale = 6
+        bpy.context.view_layer.update()
+        active_camera = scene.camera
+        builds = len(timings['gfx'])
+        with bpy.context.temp_override(area=area, region=region):
+            try:
+                bpy.ops.gtaminimap.make_shot()
+            except RuntimeError as exc:
+                assert 'FloorID 1: No visible geometry' in str(exc), exc
+            else:
+                raise AssertionError('empty upper floor did not stop publication')
+        assert snapshot() == before and len(timings['gfx']) == builds
+        assert scene.camera == active_camera
+        print('EMPTY_UPPER_FLOOR_PASSED', flush=True)
+
 
 def start():
     try:

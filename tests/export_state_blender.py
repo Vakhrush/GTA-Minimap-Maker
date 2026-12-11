@@ -124,7 +124,8 @@ def fake_render(**kwargs):
         return {'FINISHED'}
     image = bpy.data.images.new('tiny_render', width=2, height=2, alpha=True)
     try:
-        image.pixels[:] = [0.5, 0.5, 0.5, 1.0] * 4
+        alpha = 0.0 if failure == 'empty' and scene.camera == second_camera else 1.0
+        image.pixels[:] = [0.5, 0.5, 0.5, alpha] * 4
         image.filepath_raw, image.file_format = str(path), 'PNG'
         image.save()
     finally:
@@ -138,6 +139,9 @@ def fake_trace(pbm, svg):
         raise RuntimeError('simulated Potrace failure')
     if failure == 'svg' and scene.camera == second_camera:
         svg.write_text('<invalid/>')
+        return True
+    if failure == 'specks' and scene.camera == second_camera:
+        svg.write_text('<svg><g><path d=" "/></g></svg>')
         return True
     svg.write_text('<svg viewBox="0 0 2 2"><g fill="#000000"><path d="M0 0L2 0L2 2Z"/></g></svg>')
     return True
@@ -219,6 +223,7 @@ with patch.object(op, 'bpy', RenderBpy()), patch.object(op, 'run_potrace', fake_
     for failure, detail in [('cancel', 'CANCELLED'), ('missing', 'did not write a PNG'),
                             ('exception', 'simulated OpenGL failure'), ('potrace', 'simulated Potrace failure'),
                             ('pbm', 'PNG to PBM'), ('svg', 'SVG color'),
+                            ('empty', 'No visible geometry'), ('specks', 'No visible geometry'),
                             ('gfx', 'simulated FFDec failure'), (None, '')]:
         with tempfile.TemporaryDirectory(dir=root / 'tests') as folder:
             prefs.output_path = folder
@@ -234,7 +239,9 @@ with patch.object(op, 'bpy', RenderBpy()), patch.object(op, 'run_potrace', fake_
                 assert bpy.ops.gtaminimap.make_shot() == {'FINISHED'} and failure is None
             except RuntimeError as exc:
                 assert failure is not None and detail in str(exc), exc
-                if failure != 'gfx':
+                if failure in ('empty', 'specks'):
+                    assert 'FloorID 1:' in str(exc), exc
+                elif failure != 'gfx':
                     assert 'FloorID 1: walls layer' in str(exc), exc
             assert export_state() == initial_state, failure
             assert {path.name for path in target.iterdir() if path.is_dir()} == {'Sources'}, failure

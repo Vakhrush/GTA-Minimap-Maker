@@ -181,7 +181,7 @@ If needed, adjust camera position, **Orthographic Scale**, **Clip Start**, and *
 **Floor Cameras** appears after Refresh creates or links at least one floor camera for the current MLO. Expand the section and select a FloorID to adjust its mode. **Auto** uses the detected floor range. **Manual Z** lets you set the bottom and top of the visible range in world coordinates. Click **Apply Z Range** to update that camera, or run Refresh to apply the saved range and fit the frame. The section stays available after **Exit Minimap Mode** while the MLO has linked floor cameras. Camera links and manual ranges are saved in the `.blend` file.
 For multi-floor interiors, adjust the cameras' Clip Start / Clip End settings if necessary to prevent lower floors from appearing in the camera view. If unwanted details appear in the final .svg file, it means the camera has captured geometry from the floor below, and you need to reduce the Clip End distance.
 
-Keep the original downward-facing camera orientation and zero **Camera Shift**.
+Use **Orthographic** cameras with zero **Camera Shift** and positive **Clip Start** below **Clip End**. Keep the original top-down orientation, including rotation around the vertical axis. Check parent transforms, delta transforms and constraints if Blender reports a world rotation error.
 
 Prepare the visible geometry and colors:
 
@@ -198,13 +198,15 @@ Use **Exit Minimap Mode** in the same Blender session to restore the active came
 
 ### 3. Export
 
-Click **Create GFX**. Before rendering, the addon checks the floor cameras, output folder, and `ffdec-cli.exe` in **JPEXS Folder**.
+Click **Create GFX** in **Solid** shading and Camera View. Before rendering, the addon checks all floor cameras, the output folder and `ffdec-cli.exe` in **JPEXS Folder**. If Room FloorIDs have changed for the selected MLO, run **Refresh Minimap Mode** and review the cameras again. These camera and viewport checks also apply to **Export SVG Only**.
 
 Clear **MLO Name** to use **Export SVG Only**. This uses the last active camera group's MLO folder, or `Sources/` for legacy cameras without a saved MLO name. SVG export works without JPEXS and always saves the numbered floor SVGs.
 
 For each active floor, the addon renders layers with objects and reads each PNG into a packed PBM mask. Potrace traces masks with visible pixels. **Fill Background** creates a solid SVG layer directly, and the automatic shell outline can be generated without a separate walls render. JPEXS imports the merged floor SVGs into the GFX template and applies the MLO name, hash, scale, and placement.
 
 Only cameras corresponding to the current detected FloorIDs are used. Older unused minimap cameras are not exported.
+
+Each floor needs a traced contour in Shell, Entity, Walls or Custom Paint. **Fill Background** alone cannot satisfy this check. If a floor is empty, the entire export stops before replacing any previous SVG or GFX files. Check the reported floor's camera position, clipping range and object visibility.
 
 If a render layer fails, **Create GFX** reports the floor, layer, and failing step. It restores the active camera and render settings on completion or cancellation.
 
