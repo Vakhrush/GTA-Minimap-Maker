@@ -1,0 +1,246 @@
+"""Export contracts, including separately reported known defects."""
+import importlib.util
+from itertools import combinations
+from pathlib import Path
+import sys
+import tempfile
+from types import SimpleNamespace as NS
+from unittest.mock import patch
+import xml.etree.ElementTree as ET
+
+import bpy
+
+sys.dont_write_bytecode = True
+root = Path(__file__).resolve().parents[1]
+spec = importlib.util.spec_from_file_location('contract_test', root / '__init__.py')
+addon = importlib.util.module_from_spec(spec)
+sys.modules[spec.name] = addon
+spec.loader.exec_module(addon)
+entry = bpy.context.preferences.addons.new()
+entry.module = spec.name
+addon.register()
+op = addon.operator
+prefs = entry.preferences
+scene = bpy.context.scene
+scene.mlo_name = 'building'
+space = next(a.spaces.active for a in bpy.context.screen.areas if a.type == 'VIEW_3D')
+
+
+def known_issue(name, actual, expected, *, defect=True):
+    # Only the final comparison is expected to fail. Setup errors must propagate.
+    if actual == expected:
+        raise AssertionError(f'XPASS {name}: promote to a regression test')
+    assert actual == defect, (name, 'unexpected failure', actual)
+    print(f'XFAIL {name}: got {actual!r}, expected {expected!r}')
+
+
+def floors():
+    mlo = NS(type='sollumz_archetype_mlo', name='building', rooms=[])
+    data = NS(mlo_name='building', ytyps=[NS(archetypes=[mlo])])
+    for size in range(1, 6):
+        for ids in combinations(range(-1, 4), size):
+            mlo.rooms = [NS(floor_id=i, name=str(i)) for i in reversed(ids + ids)]
+            assert op.detect_floor_ids(data) == (list(ids), None)
+            addon.floor_cameras.prepare_floor_cameras(scene, ids)
+            actual = op.active_floor_cameras(scene)
+            assert [(i, svg, shape) for i, _, svg, shape in actual] == [
+                (i, 3 + i * 2, 3 + i * 2) for i in ids]
+            assert len({cam for _, cam, _, _ in actual}) == size
+    for ids in ([], [-2], [0, 4]):
+        mlo.rooms = [NS(floor_id=i, name=str(i)) for i in ids]
+        result, warning = op.detect_floor_ids(data)
+        assert result == [0] and warning
+    data.ytyps[0].archetypes.append(mlo)
+    assert 'Multiple' in op.detect_floor_ids(data)[1]
+    print('FLOOR_IDS_PASSED')
+
+
+def rollback(work):
+    target = work / 'target'
+    target.mkdir()
+    original = {'3.svg': b'old', '5.svg': b'remove', 'user.txt': b'keep'}
+    for name, content in original.items():
+        (target / name).write_bytes(content)
+    outputs = [work / name for name in ('3.svg', '7.svg', 'map.gfx')]
+    for path in outputs:
+        path.write_bytes(b'new')
+    replace = Path.replace
+
+    def fail_last(path, dest):
+        if path == outputs[-1]:
+            assert (target / '7.svg').read_bytes() == b'new'
+            raise PermissionError('file locked')
+        return replace(path, dest)
+
+    with patch.object(Path, 'replace', fail_last):
+        try:
+            op.publish_export(target, outputs, ['5.svg'])
+        except PermissionError as error:
+            assert str(error) == 'file locked'
+        else:
+            raise AssertionError('publication unexpectedly succeeded')
+    assert {p.name: p.read_bytes() for p in target.iterdir()} == original
+    print('ROLLBACK_PASSED')
+
+
+def gfx_validation(work, camera):
+    prefs.jpexs_path = str(work)
+    (work / 'ffdec-cli.exe').touch()
+    for i in (1, 3):
+        (work / f'{i}.svg').write_text('<svg/>')
+    target = work / f'int{op.joaat(scene.mlo_name)}.gfx'
+    target.write_bytes(b'previous')
+    report = (b'Importing character 1 from file 1.svg\n'
+              b'Importing character 3 from file 3.svg\n2 shapes successfully imported\n')
+
+    def fake_ffdec(exe, stage, source, dest, *args):
+        if stage == '-swf2xml':
+            dest.write_text('<xml/>')
+        elif stage == '-xml2swf':
+            dest.write_bytes(b'swf')
+        else:
+            assert stage == '-importShapes'
+            dest.write_bytes(payload)
+            return NS(stdout=stdout)
+
+    with patch.object(op, 'run_ffdec', fake_ffdec):
+        for payload, stdout, message in [
+            (b'GFX', report, 'invalid or incomplete'),
+            (b'BAD0\x08\0\0\0', report, 'invalid or incomplete'),
+            (b'GFX0\x09\0\0\0', report, 'invalid or incomplete'),
+            (b'', report.replace(b'2 shapes', b'1 shapes'), 'imported 1 of 2'),
+            (b'', report.replace(b'3.svg', b'5.svg'), 'did not confirm'),
+        ]:
+            try:
+                op.build_gfx(work, scene.mlo_name, [(3, 10, camera)])
+            except RuntimeError as exc:
+                assert message in str(exc), exc
+            else:
+                raise AssertionError('bad GFX accepted')
+            assert target.read_bytes() == b'previous'
+    print('GFX_VALIDATION_PASSED')
+
+
+def offsets(camera):
+    def empty(name):
+        obj = bpy.data.objects.new(name, None)
+        scene.collection.objects.link(obj)
+        return obj
+
+    mlo = empty(scene.mlo_name)
+    parent = empty('offset')
+    parent.location = (5, -7, 0)
+    camera.location = (4, 6, 10)
+    mlo.location = (1, 2, 0)
+    xml = ('<item type="PlaceObject2Tag" characterId="3">'
+           '<matrix translateX="0" translateY="0" scaleX="1" scaleY="1"/></item>')
+
+    def translation():
+        bpy.context.view_layer.update()
+        result = op.update_gfx_xml(xml, mlo.name, 42, [(3, 10, camera)], '')
+        matrix = ET.fromstring(result).find('matrix')
+        return int(matrix.get('translateX')), int(matrix.get('translateY'))
+
+    assert translation() == (-400, -1800)
+    camera.parent = parent
+    known_issue('camera parent', translation(), (600, -400), defect=(-400, -1800))
+    camera.parent = None
+    camera.delta_location = (5, -7, 0)
+    known_issue('camera delta', translation(), (600, -400), defect=(-400, -1800))
+    camera.delta_location = (0, 0, 0)
+    mlo.parent = parent
+    known_issue('MLO parent', translation(), (-1400, -3200), defect=(-400, -1800))
+    mlo.parent = None
+
+
+def preflight(camera, work):
+    prefs.output_path = str(work)
+    scene.mlo_name = ''
+    space.region_3d.view_perspective = 'CAMERA'
+    operator = op.GTAMINIMAP_OT_make_shot
+    messages = []
+    instance = NS(report=lambda level, message: messages.append(message))
+    with patch.object(op, 'export_directory', side_effect=ValueError('reached output')) as output:
+        camera.rotation_euler.x = 0.3
+        assert operator.execute(instance, bpy.context) == {'CANCELLED'}
+        assert 'rotation' in messages[-1] and not output.called
+        camera.rotation_euler.x = 0
+        camera.data.type = 'PERSP'
+        assert operator.execute(instance, bpy.context) == {'CANCELLED'}
+        known_issue('perspective camera reaches output', output.called, False)
+        camera.data.type = 'ORTHO'
+    scene.mlo_name = 'building'
+
+
+def visibility(work):
+    area = next(a for a in bpy.context.screen.areas if a.type == 'VIEW_3D')
+    region = next(r for r in area.regions if r.type == 'WINDOW')
+    viewport = area, region, space
+    obj = scene.objects['Cube']
+    obj.hide_viewport = True
+    path = work / 'hidden.png'
+    observed = []
+
+    def render(**kwargs):
+        observed.append(obj.hide_viewport)
+        path.write_bytes(b'probe')
+        return {'FINISHED'}
+
+    proxy = NS(ops=NS(render=NS(opengl=render)))
+    with patch.object(op, 'bpy', proxy), addon.scene_state.temporary_render_settings(scene, 1024):
+        op.GTAMINIMAP_OT_make_shot.render_layer(None, bpy.context, viewport, {obj: True}, {obj}, path)
+    assert obj.hide_viewport and len(observed) == 1
+    known_issue('hidden mesh during render', observed[0], True, defect=False)
+    prefs.background_enabled, prefs.background_mode = True, 'FILL'
+    empty_scene = bpy.data.scenes.new('no geometry')
+    try:
+        op.GTAMINIMAP_OT_make_shot.export_floor(
+            NS(), NS(scene=empty_scene), prefs, work, viewport, 7, False)
+    except RuntimeError as exc:
+        assert 'no visible geometry' in str(exc)
+        accepted = False
+    else:
+        assert ET.parse(work / '7.svg').find('.//{*}path') is not None
+        accepted = True
+    known_issue('background-only export', accepted, False)
+
+
+def source_isolation(work):
+    prefs.output_path = str(work)
+    prefs.keep_source_svg = True
+    operator = op.GTAMINIMAP_OT_make_shot
+
+    def fake_floor(context, prefs, folder, viewport, index, background_slot):
+        (folder / f'{index}.svg').write_text(scene.mlo_name)
+
+    def fake_gfx(folder, name, floors, *, output_dir):
+        (output_dir / f'int{op.joaat(name)}.gfx').write_text(name)
+
+    instance = NS(report=lambda level, message: print(message), export_floor=fake_floor)
+    with patch.object(op, 'build_gfx', fake_gfx):
+        for name in ('first', 'second'):
+            scene.mlo_name = name
+            addon.floor_cameras.prepare_floor_cameras(scene, [0])
+            assert operator.execute(instance, bpy.context) == {'FINISHED'}
+    assert sorted(p.read_text() for p in work.rglob('int*.gfx')) == ['first', 'second']
+    sources = sorted(p.read_text() for p in work.rglob('*.svg') if p.read_text() in ('first', 'second'))
+    known_issue('two MLOs share SVG filename', sources, ['first', 'second'], defect=['second'])
+
+
+try:
+    floors()
+    camera = addon.floor_cameras.prepare_floor_cameras(scene, [0])[0].camera
+    with tempfile.TemporaryDirectory(dir=root / 'tests') as folder:
+        work = Path(folder)
+        rollback(work)
+        gfx_validation(work, camera)
+        offsets(camera)
+        preflight(camera, work)
+        visibility(work)
+        isolated = work / 'multiple'
+        isolated.mkdir()
+        source_isolation(isolated)
+finally:
+    addon.unregister()
+    bpy.context.preferences.addons.remove(entry)
+print('CONTRACTS_PASSED')

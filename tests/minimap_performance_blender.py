@@ -1,0 +1,135 @@
+"""Benchmark the current checkout in a fresh Blender window."""
+
+import ctypes as C
+import importlib.util
+import json
+import os
+from pathlib import Path
+import sys
+import tempfile
+from time import perf_counter
+import traceback
+import xml.etree.ElementTree as ET
+
+import bpy
+
+
+def peak_memory_mib():
+    class MemoryCounters(C.Structure):
+        _fields_ = [('length', C.c_ulong), ('faults', C.c_ulong)] + [
+            (name, C.c_size_t) for name in ('peak', 'current', 'peak_paged', 'paged',
+                                           'peak_nonpaged', 'nonpaged', 'pagefile', 'peak_pagefile')
+        ]
+
+    counters = MemoryCounters()
+    counters.length = C.sizeof(counters)
+    get_process = C.windll.kernel32.GetCurrentProcess
+    get_process.restype = C.c_void_p
+    get_info = C.windll.psapi.GetProcessMemoryInfo
+    get_info.argtypes = C.c_void_p, C.POINTER(MemoryCounters), C.c_ulong
+    if not get_info(get_process(), C.byref(counters), counters.length):
+        raise C.WinError()
+    return round(counters.peak / (1024 ** 2))
+
+
+def run():
+    quality, ffdec = sys.argv[sys.argv.index('--') + 1:]
+    variant = 'current'
+    sys.dont_write_bytecode = True
+    root = Path(__file__).resolve().parents[1]
+    spec = importlib.util.spec_from_file_location('minimap_benchmark', root / '__init__.py',
+                                                  submodule_search_locations=[str(root)])
+    addon = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = addon
+    spec.loader.exec_module(addon)
+    op = addon.operator
+    entry = bpy.context.preferences.addons.new()
+    entry.module = spec.name
+    addon.register()
+    prefs = entry.preferences
+    prefs.hide_doors = prefs.auto_hide_collisions = False
+    prefs.shot_quality = quality
+    prefs.background_enabled, prefs.background_mode = True, 'FILL'
+    prefs.jpexs_path = ffdec
+    scene = bpy.context.scene
+    scene.mlo_name = 'performance_test'
+    cube = scene.objects['Cube']
+    cube.color = prefs.shell_color
+    outside = cube.copy()
+    outside.color = prefs.entity_color
+    outside.location.z = -50
+    scene.collection.objects.link(outside)
+    start = perf_counter()
+    assert bpy.ops.gtaminimap.prepare_scene() == {'FINISHED'}
+    refresh = perf_counter() - start
+    camera = scene.camera
+    camera.location.z = 10
+    camera.data.clip_end = 12
+    camera.data.ortho_scale = 6
+    area = next(area for area in bpy.context.screen.areas if area.type == 'VIEW_3D')
+    area.spaces.active.region_3d.view_perspective = 'CAMERA'
+    region = next(region for region in area.regions if region.type == 'WINDOW')
+
+    timings = {'refresh': [refresh]}
+
+    def track(owner, name, label):
+        original = getattr(owner, name)
+
+        def timed(*args, **kwargs):
+            start = perf_counter()
+            try:
+                return original(*args, **kwargs)
+            finally:
+                elapsed = perf_counter() - start
+                timings.setdefault(label, []).append(elapsed)
+                print('BENCHMARK_STAGE', variant, quality, label, len(timings[label]), round(elapsed, 2), flush=True)
+
+        setattr(owner, name, timed)
+
+    track(op.GTAMINIMAP_OT_make_shot, 'render_layer', 'render')
+    track(op, '_save_potrace_ready', 'pbm')
+    track(op, 'run_potrace', 'potrace')
+    track(op, 'merge_svg_layers', 'merge')
+    track(op, 'build_gfx', 'gfx')
+    with tempfile.TemporaryDirectory(dir=root / 'tests', prefix='performance_') as scratch:
+        prefs.output_path = scratch
+        with bpy.context.temp_override(area=area, region=region):
+            start = perf_counter()
+            assert bpy.ops.gtaminimap.make_shot() == {'FINISHED'}
+            elapsed = perf_counter() - start
+        memory = peak_memory_mib()
+        output = Path(scratch) / 'Minimap_Untitled'
+        gfx = next(output.glob('*.gfx'))
+        assert gfx.read_bytes().startswith(b'GFX')
+        root_svg = ET.parse(output / '3.svg').getroot()
+        assert len(root_svg.findall('.//{*}path')) == 2
+        xml_path = Path(scratch) / 'result.xml'
+        op.run_ffdec(Path(prefs.jpexs_path) / 'ffdec-cli.exe', '-swf2xml', gfx, xml_path)
+        xml = ET.parse(xml_path).getroot()
+        backgrounds = []
+        for node in xml.findall('.//item'):
+            if node.get('shapeId') in ('1', '3') and node.find('shapeBounds') is not None:
+                shape_bounds = node.find('shapeBounds').attrib
+                records = node.find('.//shapeRecords')
+                backgrounds.append((node.get('shapeId'), shape_bounds, len(list(records)) if records is not None else None))
+        assert sorted(item[0] for item in backgrounds) == ['1', '3']
+        assert all(item[2] for item in backgrounds)
+        resolution = addon.preferences.map_resolution(prefs)
+        assert list(map(float, root_svg.get('viewBox').split())) == [0, 0, resolution, resolution]
+        result = dict(variant=variant, quality=quality, elapsed=round(elapsed, 2),
+                      peak_mib=memory, bounds=backgrounds, view_box=root_svg.get('viewBox'),
+                      timings={key: [len(values), round(sum(values), 5)] for key, values in timings.items()})
+        print('BENCHMARK_RESULT', json.dumps(result), flush=True)
+
+
+def start():
+    try:
+        run()
+    except BaseException:
+        traceback.print_exc()
+        sys.stderr.flush()
+        os._exit(1)
+    os._exit(0)
+
+
+bpy.app.timers.register(start, first_interval=1.0)
