@@ -95,9 +95,11 @@ with tempfile.TemporaryDirectory(dir=root / 'tests') as folder:
     viewport = SimpleNamespace(show_gizmo=True, overlay=SimpleNamespace(show_overlays=True))
     # An empty scene has no render_layer method available, so an accidental render would fail.
     try:
-        current.GTAMINIMAP_OT_make_shot.export_floor(
-            SimpleNamespace(), SimpleNamespace(scene=scene), prefs, work, (None, None, viewport), 3, True,
-        )
+        context = SimpleNamespace(scene=scene)
+        with current.ExportLayers(context, viewport, current.export_colors(prefs), current.ExportPerformance(False)) as layers:
+            current.GTAMINIMAP_OT_make_shot.export_floor(
+                SimpleNamespace(), context, prefs, work, (None, None, viewport), 3, True, layers,
+            )
     except RuntimeError as exc:
         assert 'No visible geometry' in str(exc)
     else:

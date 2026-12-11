@@ -103,6 +103,9 @@ class GTAMINIMAP_Preferences(bpy.types.AddonPreferences):
     debug_gfx: bpy.props.BoolProperty(
         name="GFX & FFDec", default=True,
         description="Log GFX placement, FFDec output and the saved GFX path")
+    debug_performance: bpy.props.BoolProperty(
+        name="Performance", default=False,
+        description="Log export stage timings, object counts and visibility changes")
 
     output_path: bpy.props.StringProperty(
         name="Output Path",
@@ -260,6 +263,7 @@ class GTAMINIMAP_Preferences(bpy.types.AddonPreferences):
             debug_options.prop(self, 'debug_render')
             debug_options.prop(self, 'debug_svg')
             debug_options.prop(self, 'debug_gfx')
+            debug_options.prop(self, 'debug_performance')
 
 
 

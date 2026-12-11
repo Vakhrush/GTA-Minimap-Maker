@@ -149,6 +149,9 @@ Enable **Debug Info** and select the categories to write to the Blender system c
 | Render Layers | Off | Layer renders, PNG post-processing and custom paint colors |
 | Potrace & SVG | Off | PBM masks, Potrace output, SVG processing and intermediate files |
 | GFX & FFDec | On | GFX placement, FFDec output and the saved file path |
+| Performance | Off | Floor and object counts, visibility changes, stage timings and total export time |
+
+Enable **Debug Info → Performance** to compare exports in the Blender system console. Timings accumulate across all floors. Total time covers the export workspace through publication, excluding camera checks. On cancellation, the console shows the stages reached before the failure.
 
 Blender saves the category choices in the add-on preferences. Add-on warnings and export errors appear at any debug setting. Blender's own render and operator logs follow Blender's console settings.
 
@@ -190,7 +193,7 @@ Prepare the visible geometry and colors:
 - Use **Custom Paint** for helper meshes such as entrances, exits, or map icons. Only one custom color is supported, and it must be different from the other Minimap Colors.
 - Review the Background mode and Wall Thickness in addon preferences.
 
-Export uses the visibility of the active 3D viewport. Objects hidden with **H**, disabled in the viewport, or hidden by their collection stay hidden during layer rendering. Layers with no visible members are skipped.
+Export reads the active 3D viewport's visibility and object colors once for all floors. Objects hidden with **H**, disabled in the viewport, or hidden by their collection stay hidden during layer rendering. Layers with no visible members are skipped. Temporary visibility changes are restored after the last floor or on cancellation.
 
 Use **Exit Minimap Mode** in the same Blender session to restore the active camera, render resolution, viewport shading, object colors, and visibility changed by minimap preparation.
 

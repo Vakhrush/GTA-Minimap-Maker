@@ -99,6 +99,42 @@ def export_state():
 
 
 initial_state = export_state()
+
+# Exercise transitions between different layers and the boundary between floors.
+# The same active layer requires no writes, including across repeated calls.
+tiles = []
+for color in (prefs.shell_color, prefs.entity_color, (0.7, 0.15, 0.3, 1)):
+    tile = collision.copy()
+    tile.color = color
+    scene.collection.objects.link(tile)
+    tiles.append(tile)
+view_layer.update()
+objects = dict(zip(('shell', 'entity', 'custom', 'walls'), [*tiles, collision]))
+baseline = export_state()
+stats = op.ExportPerformance(True)
+try:
+    with op.ExportLayers(bpy.context, space, op.export_colors(prefs), stats) as layers:
+        for layer in ('shell', 'entity', 'walls', 'custom', 'shell', 'entity'):
+            previous = layers.active
+            writes = stats.writes
+            layers.switch(layer)
+            assert all(obj.hide_viewport == (key != layer) for key, obj in objects.items())
+            assert disabled.hide_viewport and local.hide_get(view_layer=view_layer)
+            if previous is not None:
+                assert stats.writes == writes + 2
+            writes = stats.writes
+            layers.switch(layer)
+            assert stats.writes == writes
+        raise RuntimeError('interrupted after transition')
+except RuntimeError as exc:
+    assert str(exc) == 'interrupted after transition'
+assert export_state() == baseline
+assert 'Layer preparation' in stats.times and 'Visibility switching' in stats.times
+for tile in tiles:
+    bpy.data.objects.remove(tile, do_unlink=True)
+view_layer.update()
+assert export_state() == initial_state
+
 gfx_name = f'int{op.joaat(scene.mlo_name)}.gfx'
 gfx_calls = []
 render_calls = []
@@ -214,7 +250,9 @@ with patch.object(op, 'bpy', RenderBpy()), patch.object(op, 'run_potrace', fake_
 
         prefs.jpexs_path = ''
         scene.mlo_name = '  '
-        assert bpy.ops.gtaminimap.make_shot() == {'FINISHED'}
+        with patch.object(op, 'ExportLayers', wraps=op.ExportLayers) as prepare:
+            assert bpy.ops.gtaminimap.make_shot() == {'FINISHED'}
+            assert prepare.call_count == 1, 'both floors must share the same layer snapshot'
         sources = target / 'Sources' / 'test_mlo'
         assert {item.name for item in sources.iterdir()} == {'3.svg', '5.svg'}
         assert render_calls and not gfx_calls and export_state() == initial_state

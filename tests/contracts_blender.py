@@ -221,8 +221,12 @@ def visibility(work):
         return {'FINISHED'}
 
     proxy = NS(ops=NS(render=NS(opengl=render)))
-    with patch.object(op, 'bpy', proxy), addon.scene_state.temporary_render_settings(scene, 1024):
-        op.GTAMINIMAP_OT_make_shot.render_layer(None, bpy.context, viewport, [obj], {obj}, path)
+    bpy.context.view_layer.update()
+    with (patch.object(op, 'bpy', proxy), addon.scene_state.temporary_render_settings(scene, 1024),
+          op.ExportLayers(bpy.context, space, op.export_colors(prefs), op.ExportPerformance(False)) as layers):
+        assert all(obj not in objects for objects in layers.members.values())
+        layers.switch('shell')
+        op.GTAMINIMAP_OT_make_shot.render_layer(None, bpy.context, viewport, path)
     assert obj.hide_viewport and len(observed) == 1
     assert observed == [True], 'render_layer revealed a disabled mesh'
     print('HIDDEN_MESH_PASSED')
@@ -231,8 +235,9 @@ def visibility(work):
     for enabled, mode in ((True, 'FILL'), (True, 'SHELL'), (False, 'FILL')):
         prefs.background_enabled, prefs.background_mode = enabled, mode
         try:
-            op.GTAMINIMAP_OT_make_shot.export_floor(
-                NS(), NS(scene=empty_scene), prefs, work, viewport, 7, False)
+            context = NS(scene=empty_scene)
+            with op.ExportLayers(context, space, op.export_colors(prefs), op.ExportPerformance(False)) as layers:
+                op.GTAMINIMAP_OT_make_shot.export_floor(NS(), context, prefs, work, viewport, 7, False, layers)
         except RuntimeError as exc:
             assert 'No visible geometry' in str(exc)
         else:
@@ -256,7 +261,7 @@ def source_isolation(work):
             continue
         raise AssertionError(invalid)
 
-    def fake_floor(context, prefs, folder, viewport, index, background_slot):
+    def fake_floor(context, prefs, folder, viewport, index, background_slot, layers):
         (folder / f'{index}.svg').write_text(scene.mlo_name)
 
     def fake_gfx(folder, name, floors, *, output_dir):

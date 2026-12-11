@@ -66,7 +66,7 @@ class Layout:
         self.records, self.enabled = records, enabled
     def row(self, **kwargs):
         return Layout(self.records, self.enabled)
-    box = row
+    box = column = row
     def prop(self, owner, name, **kwargs):
         self.records.append(('prop', name, self.enabled, kwargs))
     def label(self, **kwargs):
@@ -98,6 +98,15 @@ assert any(item[1] == 'camera_height_offset' for item in records)
 names = [item[1] for item in records]
 assert names.index('background_color') < names.index('custom_paint_color') < names.index('background_enabled')
 assert names.index('keep_source_svg') + 1 == names.index('debug_info')
+assert not prefs.debug_performance
+prefs.debug_performance = True
+assert not addon.operator.debug_enabled('performance')
+prefs.debug_info = True
+assert addon.operator.debug_enabled('performance')
+records.clear()
+settings.GTAMINIMAP_Preferences.draw(PreferenceView(Layout(records)), bpy.context)
+assert any(item[1] == 'debug_performance' for item in records)
+prefs.debug_info = prefs.debug_performance = False
 records.clear()
 addon.panel.GTAMINIMAP_PT_panel.draw(SimpleNamespace(layout=Layout(records)), bpy.context)
 assert not any(item[1] in ('shot_quality', 'wall_thickness', 'auto_walls_from_shell') for item in records)
@@ -305,7 +314,9 @@ for enabled, mode in [(False, 'FILL'), (True, 'FILL'), (True, 'SHELL')]:
         with patch.object(addon.operator, 'bpy', RenderBpy()), \
              patch.object(addon.operator, 'run_potrace', fake_trace), \
              patch.object(addon.operator, 'add_shell_walls', lambda *args: shell_calls.append(args)):
-            operator_type.export_floor(op, bpy.context, prefs, target, (area, region, space), 3, True)
+            module = addon.operator
+            with module.ExportLayers(bpy.context, space, module.export_colors(prefs), module.ExportPerformance(False)) as layers:
+                operator_type.export_floor(op, bpy.context, prefs, target, (area, region, space), 3, True, layers)
         assert (target / '3.svg').exists()
         assert not list(target.glob('*.png')) and not list(target.glob('*.pbm'))
         assert rendered == ['shell.png', 'entity.png'], rendered
@@ -342,7 +353,7 @@ for keep, fail in [(True, False), (False, False), (False, True), (True, True)]:
         sources = target / 'Sources' / 'fit_mlo'
         sources.mkdir(parents=True)
         (sources / '3.svg').write_text('previous')
-        def fake_floor(context, prefs, work_dir, viewport, index, background_slot):
+        def fake_floor(context, prefs, work_dir, viewport, index, background_slot, layers):
             (work_dir / f'{index}.svg').write_text('<svg/>')
             if background_slot:
                 (work_dir / '1.svg').write_text('<svg/>')

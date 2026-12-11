@@ -14,6 +14,7 @@ import tempfile
 from xml.etree import ElementTree as ET
 from xml.sax.saxutils import escape
 from .floor_geometry import apply_floor_range, detect_floor_bounds
+from .export_layers import ExportLayers, ExportPerformance
 from .camera_geometry import camera_vertical_range, fit_camera, temporary_mlo_visibility, validate_export_camera
 from .floor_cameras import floor_camera_name, floor_entries, linked_camera, prepare_floor_cameras
 from .preferences import map_resolution, background_options
@@ -840,18 +841,26 @@ class GTAMINIMAP_OT_prepare_scene(bpy.types.Operator):
         return {'FINISHED'}
 
 
+def export_colors(prefs):
+    return {
+        'walls': _clamp_color_tuple(getattr(prefs, 'background_color', (66.0/255.0,) * 3)),
+        'shell': _clamp_color_tuple(getattr(prefs, 'shell_color', (148.0/255.0,) * 3)),
+        'entity': _clamp_color_tuple(getattr(prefs, 'entity_color', (111.0/255.0,) * 3)),
+        'custom': (1.0, 1.0, 1.0, 1.0),
+    }
+
+
 class GTAMINIMAP_OT_make_shot(bpy.types.Operator):
     """Export the prepared minimap"""
     bl_idname = "gtaminimap.make_shot"
     bl_label = "Make Shot"
     bl_options = {'REGISTER'}
 
-    def render_layer(self, context, viewport, visible_objects, members, png_path, background=None):
+    def render_layer(self, context, viewport, png_path, background=None):
         area, region, space = viewport
         render = context.scene.render
         shading = space.shading
         original_background = tuple(shading.background_color)
-        changed_visibility = []
         try:
             render.filepath = str(png_path)
             render.image_settings.color_mode = 'RGBA'
@@ -859,10 +868,6 @@ class GTAMINIMAP_OT_make_shot(bpy.types.Operator):
             if background is not None:
                 shading.background_color = background
 
-            for obj in visible_objects:
-                if obj not in members and not obj.hide_viewport:
-                    obj.hide_viewport = True
-                    changed_visibility.append(obj)
             with context.temp_override(window=context.window, area=area, region=region):
                 result = bpy.ops.render.opengl(write_still=True)
             if result != {'FINISHED'}:
@@ -870,39 +875,15 @@ class GTAMINIMAP_OT_make_shot(bpy.types.Operator):
             if not png_path.is_file() or png_path.stat().st_size == 0:
                 raise RuntimeError("OpenGL did not write a PNG")
         finally:
-            for obj in reversed(changed_visibility):
-                obj.hide_viewport = False
             if background is not None:
                 shading.background_color = original_background
 
-    def export_floor(self, context, prefs, work_dir, viewport, svg_index, background_slot):
-        scene = context.scene
+    def export_floor(self, context, prefs, work_dir, viewport, svg_index, background_slot, layers):
         space = viewport[2]
         fill_background, shell_background = background_options(prefs)
-        bg_color = _clamp_color_tuple(getattr(prefs, 'background_color', (66.0/255.0,) * 3))
-        entity_color = _clamp_color_tuple(getattr(prefs, 'entity_color', (111.0/255.0,) * 3))
-        shell_color = _clamp_color_tuple(getattr(prefs, 'shell_color', (148.0/255.0,) * 3))
-        layer_colors = {
-            'walls': bg_color,
-            'shell': shell_color,
-            'entity': entity_color,
-        }
-        members = {name: set() for name in ('shell', 'entity', 'walls', 'custom')}
-        # Snapshot effective viewport visibility before isolating any layer.
-        visible_objects = [obj for obj in scene.objects
-                           if obj.visible_get(view_layer=context.view_layer, viewport=space)]
-        for obj in visible_objects:
-            if obj.type not in ('MESH', 'CURVE', 'SURFACE', 'META', 'EMPTY'):
-                continue
-            for name, color in layer_colors.items():
-                if all(abs(obj.color[index] - color[index]) <= 1e-6 for index in range(3)):
-                    members[name].add(obj)
-                    break
-            else:
-                members['custom'].add(obj)
-
-        layer_names = (['background'] if fill_background else []) + ['shell', 'entity', 'walls', 'custom']
-        output_colors = dict(layer_colors, custom=(1.0, 1.0, 1.0, 1.0))
+        bg_color = layers.colors['walls']
+        measure = layers.performance.measure
+        layer_names = ['background', *layers.members]
         previous_gizmo = space.show_gizmo
         previous_overlays = space.overlay.show_overlays
         try:
@@ -912,7 +893,7 @@ class GTAMINIMAP_OT_make_shot(bpy.types.Operator):
                 layer_dir = Path(folder)
                 svg_layers = {}
                 frame_size = None
-                for layer, objects in members.items():
+                for layer, objects in layers.members.items():
                     if not objects:
                         debug_print("render", f"[Render] Skipped {layer} (no objects)")
                         continue
@@ -920,23 +901,29 @@ class GTAMINIMAP_OT_make_shot(bpy.types.Operator):
                     pbm_path = layer_dir / f"{layer}.pbm"
                     svg_path = layer_dir / f"{layer}.svg"
                     background = (1.0, 0.0, 1.0) if layer == 'walls' else None
-                    stage = "OpenGL render"
+                    stage = "visibility"
                     try:
                         debug_print("render", f"[Render] Rendering {layer}: {png_path}")
-                        self.render_layer(context, viewport, visible_objects, objects, png_path, background)
+                        layers.switch(layer)
+                        stage = "OpenGL render"
+                        with measure(stage):
+                            self.render_layer(context, viewport, png_path, background)
                         stage = "PNG to PBM"
-                        has_foreground, frame_size = _save_potrace_ready(
-                            png_path, pbm_path, bg_color, transparency_background=background,
-                        )
+                        with measure(stage):
+                            has_foreground, frame_size = _save_potrace_ready(
+                                png_path, pbm_path, bg_color, transparency_background=background,
+                            )
                         if not has_foreground:
                             debug_print("svg", f"[Potrace] Skipped {layer} (empty mask)")
                             continue
                         stage = "Potrace"
-                        if not run_potrace(pbm_path, svg_path):
-                            raise RuntimeError("No SVG was produced")
+                        with measure(stage):
+                            if not run_potrace(pbm_path, svg_path):
+                                raise RuntimeError("No SVG was produced")
                         stage = "SVG color"
-                        recolor_svg(svg_path, output_colors[layer])
-                        traced = ET.parse(svg_path).getroot()
+                        with measure('SVG assembly'):
+                            recolor_svg(svg_path, layers.colors[layer])
+                            traced = ET.parse(svg_path).getroot()
                         if traced.tag.rsplit('}', 1)[-1] != 'svg':
                             raise ValueError("Potrace output does not contain an SVG")
                         # Potrace can discard all foreground pixels as small specks.
@@ -952,8 +939,9 @@ class GTAMINIMAP_OT_make_shot(bpy.types.Operator):
                 if shell_background and 'shell' in svg_layers:
                     try:
                         walls_svg = layer_dir / 'walls.svg'
-                        add_shell_walls(svg_layers['shell'], walls_svg,
-                                        float(getattr(prefs, 'wall_thickness', 0.001)), bg_color)
+                        with measure('SVG assembly'):
+                            add_shell_walls(svg_layers['shell'], walls_svg,
+                                            float(getattr(prefs, 'wall_thickness', 0.001)), bg_color)
                         if walls_svg.is_file():
                             svg_layers['walls'] = walls_svg
                     except Exception as exc:
@@ -961,12 +949,14 @@ class GTAMINIMAP_OT_make_shot(bpy.types.Operator):
 
                 if fill_background:
                     background_svg = layer_dir / 'background.svg'
-                    write_solid_background(background_svg, frame_size, bg_color)
+                    with measure('SVG assembly'):
+                        write_solid_background(background_svg, frame_size, bg_color)
                     svg_layers['background'] = background_svg
                     debug_print("svg", f"[SVG] Generated solid background at {frame_size[0]} × {frame_size[1]}")
 
                 final_svg = work_dir / f'{svg_index}.svg'
-                root = merge_svg_layers([svg_layers[layer] for layer in layer_names if layer in svg_layers], final_svg)
+                with measure('SVG assembly'):
+                    root = merge_svg_layers([svg_layers[layer] for layer in layer_names if layer in svg_layers], final_svg)
                 # The optional solid background contributes exactly one path.
                 if len(root.findall('.//{*}path')) <= int(fill_background):
                     raise RuntimeError("Merged SVG contains no visible geometry.")
@@ -1039,16 +1029,20 @@ class GTAMINIMAP_OT_make_shot(bpy.types.Operator):
             self.report({'ERROR'}, f'Cannot write to the export folder {target_dir}. {exc.strerror or exc}')
             return {'CANCELLED'}
 
+        performance = ExportPerformance(debug_enabled('performance'))
+        if performance.enabled:
+            print(f'[Performance] Floors: {len(floor_cameras)}')
         try:
             with export_workspace as folder:
                 work_dir = Path(folder)
                 floor_data = []
-                with temporary_render_settings(scene, map_resolution(prefs)):
+                with (temporary_render_settings(scene, map_resolution(prefs)),
+                      ExportLayers(context, space, export_colors(prefs), performance) as layers):
                     for index, (floor_id, camera, svg_index, character_id) in enumerate(floor_cameras):
                         try:
                             scene.camera = camera
                             self.export_floor(context, prefs, work_dir, viewport, svg_index,
-                                              background_slot=not has_basement and index == 0)
+                                              background_slot=not has_basement and index == 0, layers=layers)
                         except Exception as exc:
                             raise RuntimeError(f"FloorID {floor_id}: {exc}") from exc
                         floor_data.append((character_id, camera.data.ortho_scale, camera))
@@ -1058,7 +1052,8 @@ class GTAMINIMAP_OT_make_shot(bpy.types.Operator):
                 removals = []
                 if mlo_name:
                     try:
-                        build_gfx(work_dir, mlo_name, floor_data, output_dir=work_dir)
+                        with performance.measure('GFX generation'):
+                            build_gfx(work_dir, mlo_name, floor_data, output_dir=work_dir)
                     except Exception as exc:
                         raise RuntimeError(f'GFX export failed: {exc}') from exc
                     outputs.append(work_dir / f"int{joaat(mlo_name)}.gfx")
@@ -1066,10 +1061,13 @@ class GTAMINIMAP_OT_make_shot(bpy.types.Operator):
                     outputs.extend(floor_svgs)
                 else:
                     removals.extend(svg.name for svg in floor_svgs)
-                publish_export(target_dir, source_dir, outputs, removals)
+                with performance.measure('Publication'):
+                    publish_export(target_dir, source_dir, outputs, removals)
         except Exception as exc:
             self.report({'ERROR'}, f'Minimap export failed: {exc}')
             return {'CANCELLED'}
+        finally:
+            performance.report()
 
         # Previous versions could leave composite PNG previews in the output.
         if mlo_name:

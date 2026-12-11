@@ -1,6 +1,9 @@
 """Benchmark the current checkout in a fresh Blender window."""
 
 import ctypes as C
+import hashlib
+import math
+from types import SimpleNamespace
 import importlib.util
 import json
 import os
@@ -32,8 +35,119 @@ def peak_memory_mib():
     return round(counters.peak / (1024 ** 2))
 
 
+def scale_test(addon, prefs, root, count, floors):
+    scene = bpy.context.scene
+    op = addon.operator
+    ids = list(range(-1, floors - 1)) if floors == 5 else list(range(floors))
+    scene.mlo_name = 'scale_test'
+    cube = scene.objects['Cube']
+    colors = (prefs.shell_color, prefs.entity_color, prefs.background_color, (0.3, 0.8, 0.4, 1))
+    side = math.ceil(math.sqrt(count / (4 * floors)))
+    # Link the collection once so constructing the fixture doesn't dominate runtime.
+    group = bpy.data.collections.new('Benchmark')
+    for i in range(count):
+        obj = cube if i == 0 else bpy.data.objects.new('Tile', cube.data)
+        if i:
+            group.objects.link(obj)
+        layer, level = i % 4, (i // 4) % floors
+        cell = i // (4 * floors)
+        x = (cell % side + 0.6) * (1 if layer % 2 else -1)
+        y = (cell // side + 0.6) * (1 if layer // 2 else -1)
+        obj.location = (x, y, 5 * level)
+        obj.scale = (0.51, 0.51, 0.4)
+        obj.color = colors[layer]
+    scene.collection.children.link(group)
+    for i, entry in enumerate(addon.floor_cameras.prepare_floor_cameras(scene, ids)):
+        entry.camera.location = (0, 0, 5 * i + 2)
+        entry.camera.data.clip_end = 4
+        entry.camera.data.ortho_scale = 2 * side + 2
+    area = next(a for a in bpy.context.screen.areas if a.type == 'VIEW_3D')
+    space = area.spaces.active
+    region = next(r for r in area.regions if r.type == 'WINDOW')
+    space.region_3d.view_perspective = 'CAMERA'
+    space.shading.light, space.shading.color_type = 'FLAT', 'OBJECT'
+    bpy.context.view_layer.update()
+    before = {obj: obj.hide_viewport for obj in scene.objects}
+    metrics = dict(meshes=count, floors=floors, renders=0, writes=0, prepare=0., switch=0., gl=0.)
+    operator = op.GTAMINIMAP_OT_make_shot
+    original_render = operator.render_layer
+    original_floor = operator.export_floor
+    started = None
+
+    def timed_gl(**kwargs):
+        start = perf_counter()
+        result = bpy.ops.render.opengl(**kwargs)
+        metrics['gl'] += perf_counter() - start
+        metrics['renders'] += 1
+        return result
+
+    class RenderProxy:
+        ops = SimpleNamespace(render=SimpleNamespace(opengl=timed_gl))
+
+        def __getattr__(self, name):
+            return getattr(bpy, name)
+
+    op.bpy = RenderProxy()
+    if not hasattr(op, 'ExportLayers'):
+        # Legacy implementation restores all non-members after each draw.
+        def timed_floor(*args, **kwargs):
+            nonlocal started
+            started = perf_counter()
+            return original_floor(*args, **kwargs)
+
+        def timed_render(self, context, viewport, visible, members, *args):
+            nonlocal started
+            start = perf_counter()
+            if started is not None:
+                metrics['prepare'] += start - started
+                started = None
+            metrics['writes'] += 2 * (len(visible) - len(members))
+            old_gl = metrics['gl']
+            original_render(self, context, viewport, visible, members, *args)
+            metrics['switch'] += perf_counter() - start - (metrics['gl'] - old_gl)
+
+        operator.export_floor, operator.render_layer = timed_floor, timed_render
+    else:
+        prefs.debug_info = prefs.debug_performance = True
+        original_report = op.ExportPerformance.report
+
+        def report(self):
+            metrics.update(writes=self.writes, prepare=self.times['Layer preparation'],
+                           switch=self.times['Visibility switching'])
+            original_report(self)
+
+        op.ExportPerformance.report = report
+
+    with tempfile.TemporaryDirectory(dir=root / 'tests') as folder:
+        prefs.output_path = folder
+        with bpy.context.temp_override(area=area, region=region):
+            start = perf_counter()
+            assert bpy.ops.gtaminimap.make_shot() == {'FINISHED'}
+            metrics.update(total=perf_counter() - start, peak_mib=peak_memory_mib())
+        assert all(obj.hide_viewport == old for obj, old in before.items())
+        assert metrics['renders'] == 4 * floors
+        output = Path(folder) / 'Minimap_Untitled'
+        sources = output / 'Sources' / scene.mlo_name
+        shapes = [2 * i + 3 for i in ids]
+        svg = hashlib.sha256()
+        for shape in shapes:
+            data = (sources / f'{shape}.svg').read_bytes()
+            assert len(ET.fromstring(data).findall('.//{*}path')) >= 5
+            svg.update(data)
+        xml = Path(folder) / 'check.xml'
+        op.run_ffdec(Path(prefs.jpexs_path) / 'ffdec-cli.exe', '-swf2xml', next(output.glob('*.gfx')), xml)
+        gfx = hashlib.sha256()
+        doc = ET.parse(xml)
+        for shape in shapes:
+            records = doc.find(f".//item[@shapeId='{shape}']//shapeRecords")
+            assert records is not None and len(records)
+            gfx.update(ET.tostring(records))
+        metrics.update(svg=svg.hexdigest(), gfx=gfx.hexdigest())
+        print('SCALE_RESULT', json.dumps(metrics), flush=True)
+
+
 def run():
-    quality, ffdec = sys.argv[sys.argv.index('--') + 1:]
+    quality, ffdec, *size = sys.argv[sys.argv.index('--') + 1:]
     variant = 'current'
     sys.dont_write_bytecode = True
     root = Path(__file__).resolve().parents[1]
@@ -51,6 +165,8 @@ def run():
     prefs.shot_quality = quality
     prefs.background_enabled, prefs.background_mode = True, 'FILL'
     prefs.jpexs_path = ffdec
+    if size:
+        return scale_test(addon, prefs, root, *map(int, size))
     scene = bpy.context.scene
     scene.mlo_name = 'performance_test'
     cube = scene.objects['Cube']
