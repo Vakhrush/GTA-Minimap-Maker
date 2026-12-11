@@ -414,7 +414,18 @@ def build_gfx(target_dir, mlo_name, floor_data, *, output_dir=None):
     debug_print("gfx", f"[GFX] Created: {final_gfx}")
 
 
-def publish_export(target_dir, outputs, removals):
+def source_directory(target_dir, name):
+    # An unnamed legacy SVG-only export has no associated camera group.
+    if name and (name.endswith(('.', ' ')) or re.search(r'[<>:"/\\|?*\x00-\x1f]', name)
+                 or (os.name == 'nt' and os.path.isreserved(name))):
+        raise ValueError("MLO Name must be a valid folder name for SVG export.")
+    return target_dir / 'Sources' / name
+
+
+def publish_export(target_dir, source_dir, outputs, removals):
+    # Only one MLO is published per transaction, so backup filenames are unique.
+    destinations = [(path, (source_dir if path.suffix == '.svg' else target_dir) / path.name)
+                    for path in outputs]
     backup = target_dir / ".minimap_publish"
     try:
         backup.mkdir()
@@ -422,24 +433,33 @@ def publish_export(target_dir, outputs, removals):
         raise RuntimeError(f"Another export is publishing or recovery is needed in {backup}") from exc
     originals = []
     installed = []
+    created = []
     try:
-        for name in [path.name for path in outputs] + removals:
-            dest = target_dir / name
+        keep_sources = any(path.suffix == '.svg' for path in outputs)
+        for folder in dict.fromkeys((target_dir / 'Sources', source_dir)):
+            if folder.is_symlink() or folder.is_junction() or (folder.exists() and not folder.is_dir()):
+                raise OSError(f"Expected a regular folder: {folder}")
+            if keep_sources and not folder.exists():
+                folder.mkdir()
+                created.append(folder)
+        for dest in [dest for _, dest in destinations] + [source_dir / name for name in removals]:
             if dest.is_symlink() or (dest.exists() and not dest.is_file()):
                 raise OSError(f"Expected a regular file: {dest}")
             if dest.exists():
-                dest.replace(backup / name)
-                originals.append(name)
-        for path in outputs:
-            path.replace(target_dir / path.name)
-            installed.append(path.name)
+                dest.replace(backup / dest.name)
+                originals.append(dest)
+        for path, dest in destinations:
+            path.replace(dest)
+            installed.append(dest)
     except Exception:
         try:
-            for name in reversed(installed):
-                if name not in originals:
-                    (target_dir / name).unlink()
-            for name in reversed(originals):
-                (backup / name).replace(target_dir / name)
+            for dest in reversed(installed):
+                if dest not in originals:
+                    dest.unlink()
+            for dest in reversed(originals):
+                (backup / dest.name).replace(dest)
+            for folder in reversed(created):
+                folder.rmdir()
         except OSError as exc:
             raise RuntimeError(f"Rollback incomplete. Recover previous files from {backup}: {exc}") from exc
         backup.rmdir()
@@ -976,6 +996,7 @@ class GTAMINIMAP_OT_make_shot(bpy.types.Operator):
         has_basement = -1 in expected_ids
         try:
             target_dir = export_directory(prefs)
+            source_dir = source_directory(target_dir, mlo_name or scene.gtaminimap_last_camera_mlo)
             if mlo_name:
                 ffdec_path(prefs)
         except (OSError, ValueError) as exc:
@@ -1016,7 +1037,7 @@ class GTAMINIMAP_OT_make_shot(bpy.types.Operator):
                     outputs.extend(floor_svgs)
                 else:
                     removals.extend(svg.name for svg in floor_svgs)
-                publish_export(target_dir, outputs, removals)
+                publish_export(target_dir, source_dir, outputs, removals)
         except Exception as exc:
             self.report({'ERROR'}, f'Minimap export failed: {exc}')
             return {'CANCELLED'}

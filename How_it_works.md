@@ -35,7 +35,7 @@ The layers inside the `.svg` follow a set order with some conditions, but the ge
 - `intEXAMPLE.gfx` is renamed to `int***.gfx`, where the asterisks stand for the hashed MLO name.
 - Temporary files are deleted from the same folder.
 
-If needed, you can edit the source `.svg` files in any vector editor, such as Inkscape. The files edited in Inkscape can easily be imported manually through **JPEXS → Import shapes** by selecting the folder containing the `.svg` files.
+You can edit the source SVGs in Inkscape or another vector editor. Keep the numeric filenames unchanged. For **JPEXS → Import shapes**, select the folder for the specific interior under `Minimap_<blend filename>/Sources/<MLO Name>/`.
 
 **Important:** do not use **Import shapes → Update bounds** when importing.
 

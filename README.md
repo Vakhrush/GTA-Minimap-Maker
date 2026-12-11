@@ -135,7 +135,7 @@ Enabled by default. An MLO entity's linked object and its children are hidden if
 
 ### Keep Source SVG Files
 
-Enabled by default. Keeps the numbered floor SVG files alongside the GFX. Disable it to remove the current export's floor SVG files after a successful GFX build. All floors and the optional GFX are built before publication. A render or GFX build failure preserves the previous export.
+Enabled by default. Keeps the numbered floor SVG files in `Sources/<MLO Name>/`. Disable it to remove only the current export's floor SVG files from that MLO's folder after a successful GFX build. Other interiors and legacy SVG files in the output root are left untouched. A render or GFX build failure preserves the previous export.
 
 ### Debug Info
 
@@ -200,7 +200,7 @@ Use **Exit Minimap Mode** in the same Blender session to restore the active came
 
 Click **Create GFX**. Before rendering, the addon checks the floor cameras, output folder, and `ffdec-cli.exe` in **JPEXS Folder**.
 
-Clear **MLO Name** to use **Export SVG Only**. This saves the numbered floor SVGs even when **Keep Source SVG Files** is disabled. SVG export works without JPEXS.
+Clear **MLO Name** to use **Export SVG Only**. This uses the last active camera group's MLO folder, or `Sources/` for legacy cameras without a saved MLO name. SVG export works without JPEXS and always saves the numbered floor SVGs.
 
 For each active floor, the addon renders layers with objects and reads each PNG into a packed PBM mask. Potrace traces masks with visible pixels. **Fill Background** creates a solid SVG layer directly, and the automatic shell outline can be generated without a separate walls render. JPEXS imports the merged floor SVGs into the GFX template and applies the MLO name, hash, scale, and placement.
 
@@ -217,7 +217,9 @@ Files are written into a `Minimap_<blend filename>` subfolder of **Output Path**
 The output contains:
 
 - `int<hash>.gfx` — the finished minimap;
-- numbered floor SVG files when **Keep Source SVG Files** is enabled.
+- `Sources/<MLO Name>/` with numbered floor SVG files when **Keep Source SVG Files** is enabled.
+
+For manual **JPEXS → Import shapes**, select the individual interior folder, for example `Sources/mlo_police/`. Keep the numeric filenames unchanged. Automatic GFX builds import only the current export's shapes from a temporary directory. If you removed floors since the previous export, check for older SVGs before a manual import.
 
 SVG filenames follow the FloorID, including when some FloorIDs are absent:
 

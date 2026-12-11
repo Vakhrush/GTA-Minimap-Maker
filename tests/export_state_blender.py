@@ -149,7 +149,7 @@ def fake_gfx(work_dir, mlo_name, floor_data, *, output_dir):
     assert {path.name for path in work_dir.iterdir()} == {'1.svg', '3.svg', '5.svg'}
     assert output_dir == work_dir and work_dir.parent == target
     assert (target / gfx_name).read_bytes() == b'old'
-    assert (target / '3.svg').read_text() == 'old floor'
+    assert (sources / '3.svg').read_text() == 'old floor'
     gfx_calls.append(failure)
     if failure == 'gfx':
         raise RuntimeError('simulated FFDec failure')
@@ -211,7 +211,8 @@ with patch.object(op, 'bpy', RenderBpy()), patch.object(op, 'run_potrace', fake_
         prefs.jpexs_path = ''
         scene.mlo_name = '  '
         assert bpy.ops.gtaminimap.make_shot() == {'FINISHED'}
-        assert {item.name for item in target.iterdir()} == {'3.svg', '5.svg'}
+        sources = target / 'Sources' / 'test_mlo'
+        assert {item.name for item in sources.iterdir()} == {'3.svg', '5.svg'}
         assert render_calls and not gfx_calls and export_state() == initial_state
         scene.mlo_name = 'test_mlo'
 
@@ -224,8 +225,9 @@ with patch.object(op, 'bpy', RenderBpy()), patch.object(op, 'run_potrace', fake_
             prefs.jpexs_path = folder
             (Path(folder) / 'ffdec-cli.exe').touch()
             target = Path(folder) / 'Minimap_Untitled'
-            target.mkdir()
-            (target / '3.svg').write_text('old floor')
+            sources = target / 'Sources' / 'test_mlo'
+            sources.mkdir(parents=True)
+            (sources / '3.svg').write_text('old floor')
             (target / gfx_name).write_bytes(b'old')
             (target / 'unrelated.png').write_bytes(b'unrelated')
             try:
@@ -235,14 +237,14 @@ with patch.object(op, 'bpy', RenderBpy()), patch.object(op, 'run_potrace', fake_
                 if failure != 'gfx':
                     assert 'FloorID 1: walls layer' in str(exc), exc
             assert export_state() == initial_state, failure
-            assert not any(path.is_dir() for path in target.iterdir()), failure
+            assert {path.name for path in target.iterdir() if path.is_dir()} == {'Sources'}, failure
             assert (target / 'unrelated.png').read_bytes() == b'unrelated'
             assert (target / gfx_name).read_bytes() == (b'old' if failure else b'new')
-            assert not (target / '1.svg').exists()
+            assert not (sources / '1.svg').exists()
             if failure:
-                assert (target / '3.svg').read_text() == 'old floor' and not (target / '5.svg').exists()
+                assert (sources / '3.svg').read_text() == 'old floor' and not (sources / '5.svg').exists()
             else:
-                assert not list(target.glob('*.svg'))
+                assert not list(target.rglob('*.svg'))
 
 assert gfx_calls == ['gfx', None]
 addon.unregister()

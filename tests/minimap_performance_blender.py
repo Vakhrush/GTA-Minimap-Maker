@@ -105,9 +105,10 @@ def run():
             elapsed = perf_counter() - start
         memory = peak_memory_mib()
         output = Path(scratch) / 'Minimap_Untitled'
-        gfx = next(output.glob('*.gfx'))
+        gfx = output / f'int{op.joaat(scene.mlo_name)}.gfx'
         assert gfx.read_bytes().startswith(b'GFX')
-        root_svg = ET.parse(output / '3.svg').getroot()
+        first = output / 'Sources' / scene.mlo_name / '3.svg'
+        root_svg = ET.parse(first).getroot()
         assert hidden.hide_viewport and not cube.hide_viewport and not outside.hide_viewport
         assert len(timings['render']) == 2 and len(timings['potrace']) == 1
         assert len(root_svg.findall('.//{*}path')) == 2
@@ -128,6 +129,38 @@ def run():
                       peak_mib=memory, bounds=backgrounds, view_box=root_svg.get('viewBox'),
                       timings={key: [len(values), round(sum(values), 5)] for key, values in timings.items()})
         print('BENCHMARK_RESULT', json.dumps(result), flush=True)
+
+        # Run a second real FFDec import outside the measured interval.
+        # Both interiors use shape 3 but the second has a wider footprint.
+        previous = gfx.read_bytes(), first.read_bytes()
+        scene.mlo_name = 'second_interior'
+        other = addon.floor_cameras.prepare_floor_cameras(scene, [0])[0].camera
+        other.location = camera.location
+        other.data.clip_end = camera.data.clip_end
+        other.data.ortho_scale = camera.data.ortho_scale
+        cube.scale.x = 2
+        bpy.context.view_layer.update()
+        with bpy.context.temp_override(area=area, region=region):
+            assert bpy.ops.gtaminimap.make_shot() == {'FINISHED'}
+        assert previous == (gfx.read_bytes(), first.read_bytes())
+        second = output / 'Sources' / scene.mlo_name / '3.svg'
+        assert second.read_bytes() != previous[1]
+        for folder in (first.parent, second.parent):
+            assert {p.name for p in folder.iterdir()} == {'3.svg'}
+        other_gfx = output / f'int{op.joaat(scene.mlo_name)}.gfx'
+        assert set(output.iterdir()) == {gfx, other_gfx, output / 'Sources'}
+        other_xml = Path(scratch) / 'second.xml'
+        op.run_ffdec(Path(ffdec) / 'ffdec-cli.exe', '-swf2xml', other_gfx, other_xml)
+
+        def records_for(document, shape):
+            records = document.find(f".//item[@shapeId='{shape}']//shapeRecords")
+            assert records is not None and len(records)
+            return ET.tostring(records)
+
+        other_doc = ET.parse(other_xml).getroot()
+        assert records_for(xml, 1) == records_for(other_doc, 1)
+        assert records_for(xml, 3) != records_for(other_doc, 3)
+        print('TWO_MLO_IMPORTS_PASSED', flush=True)
 
 
 def start():

@@ -76,7 +76,7 @@ class GTAMINIMAP_Preferences(bpy.types.AddonPreferences):
 
     keep_source_svg: bpy.props.BoolProperty(
         name="Keep Source SVG Files",
-        description="Keep source SVG files after a successful GFX export",
+        description="Keep numbered SVG files in Sources/<MLO Name> after a successful GFX export",
         default=True
     )
 

@@ -328,7 +328,9 @@ for keep, fail in [(True, False), (False, False), (False, True), (True, True)]:
         target = Path(folder) / 'Minimap_Untitled'
         target.mkdir()
         (target / 'unrelated.svg').write_text('keep me')
-        (target / '3.svg').write_text('previous')
+        sources = target / 'Sources' / 'fit_mlo'
+        sources.mkdir(parents=True)
+        (sources / '3.svg').write_text('previous')
         def fake_floor(context, prefs, work_dir, *args, **kwargs):
             (work_dir / '3.svg').write_text('<svg/>')
             (work_dir / '1.svg').write_text('<svg/>')
@@ -341,9 +343,9 @@ for keep, fail in [(True, False), (False, False), (False, True), (True, True)]:
         with patch.object(addon.operator, 'build_gfx', fake_gfx):
             result = addon.operator.GTAMINIMAP_OT_make_shot.execute(op, bpy.context)
         assert result == ({'CANCELLED'} if fail else {'FINISHED'})
-        assert (target / '3.svg').exists() == (keep or fail)
+        assert (sources / '3.svg').exists() == (keep or fail)
         if keep or fail:
-            assert (target / '3.svg').read_text() == ('previous' if fail else '<svg/>')
+            assert (sources / '3.svg').read_text() == ('previous' if fail else '<svg/>')
         assert (target / 'unrelated.svg').read_text() == 'keep me'
         assert (target / gfx_name).exists() == (not fail)
 

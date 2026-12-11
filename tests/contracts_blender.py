@@ -57,10 +57,12 @@ def floors():
 
 def rollback(work):
     target = work / 'target'
-    target.mkdir()
+    sources = op.source_directory(target, 'building')
+    sources.mkdir(parents=True)
+    (target / 'map.gfx').write_bytes(b'old gfx')
     original = {'3.svg': b'old', '5.svg': b'remove', 'user.txt': b'keep'}
     for name, content in original.items():
-        (target / name).write_bytes(content)
+        (sources / name).write_bytes(content)
     outputs = [work / name for name in ('3.svg', '7.svg', 'map.gfx')]
     for path in outputs:
         path.write_bytes(b'new')
@@ -68,18 +70,20 @@ def rollback(work):
 
     def fail_last(path, dest):
         if path == outputs[-1]:
-            assert (target / '7.svg').read_bytes() == b'new'
+            assert (sources / '7.svg').read_bytes() == b'new'
             raise PermissionError('file locked')
         return replace(path, dest)
 
     with patch.object(Path, 'replace', fail_last):
         try:
-            op.publish_export(target, outputs, ['5.svg'])
+            op.publish_export(target, sources, outputs, ['5.svg'])
         except PermissionError as error:
             assert str(error) == 'file locked'
         else:
             raise AssertionError('publication unexpectedly succeeded')
-    assert {p.name: p.read_bytes() for p in target.iterdir()} == original
+    assert {p.name: p.read_bytes() for p in sources.iterdir()} == original
+    assert (target / 'map.gfx').read_bytes() == b'old gfx'
+    assert not (target / '.minimap_publish').exists()
     print('ROLLBACK_PASSED')
 
 
@@ -217,6 +221,16 @@ def source_isolation(work):
     prefs.output_path = str(work)
     prefs.keep_source_svg = True
     operator = op.GTAMINIMAP_OT_make_shot
+    target = op.export_directory(prefs)
+    target.mkdir()
+    (target / '3.svg').write_text('legacy')
+    assert op.source_directory(target, '') == target / 'Sources'
+    for invalid in ('..', '../outside', 'a/b', r'a\b', 'C:drive', 'a.'):
+        try:
+            op.source_directory(target, invalid)
+        except ValueError:
+            continue
+        raise AssertionError(invalid)
 
     def fake_floor(context, prefs, folder, viewport, index, background_slot):
         (folder / f'{index}.svg').write_text(scene.mlo_name)
@@ -228,11 +242,21 @@ def source_isolation(work):
     with patch.object(op, 'build_gfx', fake_gfx):
         for name in ('first', 'second'):
             scene.mlo_name = name
-            addon.floor_cameras.prepare_floor_cameras(scene, [0])
+            addon.floor_cameras.prepare_floor_cameras(scene, [-1, 0, 2] if name == 'first' else [0])
             assert operator.execute(instance, bpy.context) == {'FINISHED'}
+        first = target / 'Sources' / 'first'
+        second = target / 'Sources' / 'second'
+        assert {p.name for p in first.iterdir()} == {'1.svg', '3.svg', '7.svg'}
+        assert {p.name for p in second.iterdir()} == {'3.svg'}
+        assert (second / '3.svg').read_text() == 'second'
+        prefs.keep_source_svg = False
+        assert operator.execute(instance, bpy.context) == {'FINISHED'}
+        assert not (second / '3.svg').exists()
+        assert (target / '3.svg').read_text() == 'legacy'
+        for filename in ('1.svg', '3.svg', '7.svg'):
+            assert (first / filename).read_text() == 'first'
     assert sorted(p.read_text() for p in work.rglob('int*.gfx')) == ['first', 'second']
-    sources = sorted(p.read_text() for p in work.rglob('*.svg') if p.read_text() in ('first', 'second'))
-    known_issue('two MLOs share SVG filename', sources, ['first', 'second'], defect=['second'])
+    print('SOURCE_ISOLATION_PASSED')
 
 
 try:

@@ -15,7 +15,7 @@ SUITES = {
     'export_state_blender': ['EXPORT_STATE_TESTS'],
     'raster_mask_blender': ['RASTER_MASK_TESTS'],
     'contracts_blender': ['FLOOR_IDS', 'ROLLBACK', 'GFX_VALIDATION', 'GFX_OFFSETS',
-                          'HIDDEN_MESH', 'CONTRACTS'],
+                          'HIDDEN_MESH', 'SOURCE_ISOLATION', 'CONTRACTS'],
     'svg_outline_test': ['SVG_OUTLINE_TESTS'],
     'export_regression_blender': [
         'FLOOR_GEOMETRY_TESTS', 'CLIP_RANGES_TESTS', 'CAMERA_FITTING_TESTS',
@@ -43,7 +43,7 @@ def main():
         parser.error('Set --ffdec to the FFDec installation directory')
     suites = dict(SUITES)
     if args.benchmark:
-        suites['minimap_performance_blender'] = ['BENCHMARK_RESULT']
+        suites['minimap_performance_blender'] = ['BENCHMARK_RESULT', 'TWO_MLO_IMPORTS_PASSED']
     passed = failed = xfails = 0
     for name, checks in suites.items():
         bench = name == 'minimap_performance_blender'
