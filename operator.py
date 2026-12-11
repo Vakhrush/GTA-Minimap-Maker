@@ -261,17 +261,17 @@ def update_gfx_xml(xml, mlo_name, hash_value, floor_data, author):
     xml = xml.replace("col_name", mlo_name)
     xml = xml.replace("EXAMPLE", str(hash_value))
     mlo_col = bpy.data.objects.get(mlo_name) if mlo_name else None
+    mlo_x, mlo_y = mlo_col.matrix_world.translation.xy if mlo_col is not None else (0.0, 0.0)
 
     modify_date = datetime.utcnow().strftime("%Y-%m-%dT%H:%M:%SZ")
     xml = xml.replace("2014-10-29T17:03:43Z", modify_date)
     for character_id, ortho, camera in floor_data:
         # ---------- TranslateX&TranslateY ----------
 
-        mlo_col_x = mlo_col.location.x if mlo_col is not None else 0.0
-        mlo_col_y = mlo_col.location.y if mlo_col is not None else 0.0
-
-        move_x = int(round(-100.0 * ortho + 100.0 * (camera.location.x * 2 - mlo_col_x * 2)))
-        move_y = int(round(-100.0 * ortho - 100.0 * (camera.location.y * 2 - mlo_col_y * 2)))
+        # Camera and MLO can have different parents and delta transforms.
+        camera_x, camera_y = camera.matrix_world.translation.xy
+        move_x = round(-100.0 * ortho + 200.0 * (camera_x - mlo_x))
+        move_y = round(-100.0 * ortho - 200.0 * (camera_y - mlo_y))
 
         pattern = (
             rf'(<item type="PlaceObject2Tag" characterId="{character_id}".*?'

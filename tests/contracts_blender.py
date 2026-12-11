@@ -143,14 +143,21 @@ def offsets(camera):
 
     assert translation() == (-400, -1800)
     camera.parent = parent
-    known_issue('camera parent', translation(), (600, -400), defect=(-400, -1800))
+    assert translation() == (600, -400)
     camera.parent = None
     camera.delta_location = (5, -7, 0)
-    known_issue('camera delta', translation(), (600, -400), defect=(-400, -1800))
+    assert translation() == (600, -400)
     camera.delta_location = (0, 0, 0)
     mlo.parent = parent
-    known_issue('MLO parent', translation(), (-1400, -3200), defect=(-400, -1800))
+    assert translation() == (-1400, -3200)
+    camera.parent = parent
+    assert translation() == (-400, -1800)  # Shared translation cancels out.
+    mlo.delta_location = (0.25, -0.5, 0)
+    assert translation() == (-450, -1900)
+    mlo.delta_location = (0, 0, 0)
+    camera.parent = None
     mlo.parent = None
+    print('GFX_OFFSETS_PASSED')
 
 
 def preflight(camera, work):
