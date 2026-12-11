@@ -14,7 +14,8 @@ SUITES = {
     'floor_cameras_blender': ['FLOOR_CAMERAS'],
     'export_state_blender': ['EXPORT_STATE_TESTS'],
     'raster_mask_blender': ['RASTER_MASK_TESTS'],
-    'contracts_blender': ['FLOOR_IDS', 'ROLLBACK', 'GFX_VALIDATION', 'GFX_OFFSETS', 'CONTRACTS'],
+    'contracts_blender': ['FLOOR_IDS', 'ROLLBACK', 'GFX_VALIDATION', 'GFX_OFFSETS',
+                          'HIDDEN_MESH', 'CONTRACTS'],
     'svg_outline_test': ['SVG_OUTLINE_TESTS'],
     'export_regression_blender': [
         'FLOOR_GEOMETRY_TESTS', 'CLIP_RANGES_TESTS', 'CAMERA_FITTING_TESTS',

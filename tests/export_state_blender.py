@@ -68,6 +68,19 @@ space.region_3d.view_perspective = 'CAMERA'
 space.show_gizmo = True
 space.overlay.show_overlays = True
 portal.hide_viewport = True
+disabled = collision.copy()
+disabled.hide_viewport = True
+scene.collection.objects.link(disabled)
+local = collision.copy()
+local.color = prefs.entity_color
+scene.collection.objects.link(local)
+collection = bpy.data.collections.new('Hidden during export')
+scene.collection.children.link(collection)
+grouped = local.copy()
+collection.objects.link(grouped)
+collection.hide_viewport = True
+view_layer.update()
+local.hide_set(True, view_layer=view_layer)
 scene.render.filepath = '//original'
 scene.render.film_transparent = False
 scene.render.image_settings.file_format = 'OPEN_EXR'
@@ -81,7 +94,8 @@ def export_state():
     return (scene.camera, render.filepath, render.resolution_x, render.resolution_y,
             render.film_transparent, image.file_format, image.color_mode, image.color_depth,
             tuple(space.shading.background_color), space.show_gizmo, space.overlay.show_overlays,
-            render.resolution_percentage, tuple((obj, obj.hide_viewport) for obj in scene.objects))
+            render.resolution_percentage, tuple((obj, obj.hide_viewport) for obj in scene.objects),
+            local.hide_get(view_layer=view_layer), collection.hide_viewport)
 
 
 initial_state = export_state()
@@ -94,6 +108,10 @@ failure = None
 def fake_render(**kwargs):
     path = Path(scene.render.filepath)
     render_calls.append(path.stem)
+    assert path.stem == 'walls', 'a layer containing only hidden objects was rendered'
+    assert disabled.hide_viewport and not collision.hide_viewport
+    assert local.hide_get(view_layer=view_layer) and not local.hide_viewport
+    assert collection.hide_viewport and not grouped.hide_viewport
     if path.stem == 'walls' and scene.camera == second_camera:
         if failure == 'cancel':
             return {'CANCELLED'}

@@ -808,7 +808,7 @@ class GTAMINIMAP_OT_make_shot(bpy.types.Operator):
     bl_label = "Make Shot"
     bl_options = {'REGISTER'}
 
-    def render_layer(self, context, viewport, visibility, members, png_path, background=None):
+    def render_layer(self, context, viewport, visible_objects, members, png_path, background=None):
         area, region, space = viewport
         render = context.scene.render
         shading = space.shading
@@ -821,11 +821,10 @@ class GTAMINIMAP_OT_make_shot(bpy.types.Operator):
             if background is not None:
                 shading.background_color = background
 
-            for obj, original in visibility.items():
-                hidden = obj not in members
-                if original != hidden:
-                    obj.hide_viewport = hidden
-                    changed_visibility.append((obj, original))
+            for obj in visible_objects:
+                if obj not in members and not obj.hide_viewport:
+                    obj.hide_viewport = True
+                    changed_visibility.append(obj)
             with context.temp_override(window=context.window, area=area, region=region):
                 result = bpy.ops.render.opengl(write_still=True)
             if result != {'FINISHED'}:
@@ -833,8 +832,8 @@ class GTAMINIMAP_OT_make_shot(bpy.types.Operator):
             if not png_path.is_file() or png_path.stat().st_size == 0:
                 raise RuntimeError("OpenGL did not write a PNG")
         finally:
-            for obj, hidden in reversed(changed_visibility):
-                obj.hide_viewport = hidden
+            for obj in reversed(changed_visibility):
+                obj.hide_viewport = False
             if background is not None:
                 shading.background_color = original_background
 
@@ -851,8 +850,10 @@ class GTAMINIMAP_OT_make_shot(bpy.types.Operator):
             'entity': entity_color,
         }
         members = {name: set() for name in ('shell', 'entity', 'walls', 'custom')}
-        visibility = {obj: obj.hide_viewport for obj in scene.objects}
-        for obj in visibility:
+        # Snapshot effective viewport visibility before isolating any layer.
+        visible_objects = [obj for obj in scene.objects
+                           if obj.visible_get(view_layer=context.view_layer, viewport=space)]
+        for obj in visible_objects:
             if obj.type not in ('MESH', 'CURVE', 'SURFACE', 'META', 'EMPTY'):
                 continue
             for name, color in layer_colors.items():
@@ -884,7 +885,7 @@ class GTAMINIMAP_OT_make_shot(bpy.types.Operator):
                     stage = "OpenGL render"
                     try:
                         debug_print("render", f"[Render] Rendering {layer}: {png_path}")
-                        self.render_layer(context, viewport, visibility, objects, png_path, background)
+                        self.render_layer(context, viewport, visible_objects, objects, png_path, background)
                         stage = "PNG to PBM"
                         has_foreground, frame_size = _save_potrace_ready(
                             png_path, pbm_path, bg_color, transparency_background=background,

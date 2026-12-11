@@ -190,6 +190,8 @@ Prepare the visible geometry and colors:
 - Use **Custom Paint** for helper meshes such as entrances, exits, or map icons. Only one custom color is supported, and it must be different from the other Minimap Colors.
 - Review the Background mode and Wall Thickness in addon preferences.
 
+Export uses the visibility of the active 3D viewport. Objects hidden with **H**, disabled in the viewport, or hidden by their collection stay hidden during layer rendering. Layers with no visible members are skipped.
+
 Use **Exit Minimap Mode** in the same Blender session to restore the active camera, render resolution, viewport shading, object colors, and visibility changed by minimap preparation.
 
 ---

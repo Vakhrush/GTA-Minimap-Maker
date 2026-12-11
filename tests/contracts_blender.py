@@ -195,9 +195,10 @@ def visibility(work):
 
     proxy = NS(ops=NS(render=NS(opengl=render)))
     with patch.object(op, 'bpy', proxy), addon.scene_state.temporary_render_settings(scene, 1024):
-        op.GTAMINIMAP_OT_make_shot.render_layer(None, bpy.context, viewport, {obj: True}, {obj}, path)
+        op.GTAMINIMAP_OT_make_shot.render_layer(None, bpy.context, viewport, [obj], {obj}, path)
     assert obj.hide_viewport and len(observed) == 1
-    known_issue('hidden mesh during render', observed[0], True, defect=False)
+    assert observed == [True], 'render_layer revealed a disabled mesh'
+    print('HIDDEN_MESH_PASSED')
     prefs.background_enabled, prefs.background_mode = True, 'FILL'
     empty_scene = bpy.data.scenes.new('no geometry')
     try:

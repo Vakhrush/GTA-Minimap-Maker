@@ -59,6 +59,12 @@ def run():
     outside.color = prefs.entity_color
     outside.location.z = -50
     scene.collection.objects.link(outside)
+    # In frame and on the entity layer. Revealing this mesh adds a third SVG path.
+    hidden = outside.copy()
+    hidden.location = (2, 0, 0)
+    hidden.scale = (0.5, 0.5, 0.5)
+    hidden.hide_viewport = True
+    scene.collection.objects.link(hidden)
     start = perf_counter()
     assert bpy.ops.gtaminimap.prepare_scene() == {'FINISHED'}
     refresh = perf_counter() - start
@@ -102,6 +108,8 @@ def run():
         gfx = next(output.glob('*.gfx'))
         assert gfx.read_bytes().startswith(b'GFX')
         root_svg = ET.parse(output / '3.svg').getroot()
+        assert hidden.hide_viewport and not cube.hide_viewport and not outside.hide_viewport
+        assert len(timings['render']) == 2 and len(timings['potrace']) == 1
         assert len(root_svg.findall('.//{*}path')) == 2
         xml_path = Path(scratch) / 'result.xml'
         op.run_ffdec(Path(prefs.jpexs_path) / 'ffdec-cli.exe', '-swf2xml', gfx, xml_path)
