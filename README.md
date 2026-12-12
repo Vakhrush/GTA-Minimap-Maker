@@ -151,7 +151,9 @@ Enable **Debug Info** and select the categories to write to the Blender system c
 | GFX & FFDec | On | GFX placement, FFDec output and the saved file path |
 | Performance | Off | Floor and object counts, visibility changes, stage timings and total export time |
 
-Enable **Debug Info → Performance** to compare exports in the Blender system console. Timings accumulate across all floors. Total time covers the export workspace through publication, excluding camera checks. On cancellation, the console shows the stages reached before the failure.
+Enable **Debug Info → Performance** to compare exports in the Blender system console. PNG decoding, PBM generation and each of the three FFDec stages are timed separately. Timings accumulate across all floors. Total time covers the export workspace through publication, excluding camera checks. On cancellation, the console shows the stages reached before the failure.
+
+On Windows the log includes Blender's working set before and after export and the process peak since Blender started. This peak includes earlier work in the same session and excludes child processes and GPU memory. Use fresh Blender sessions for comparisons.
 
 Blender saves the category choices in the add-on preferences. Add-on warnings and export errors appear at any debug setting. Blender's own render and operator logs follow Blender's console settings.
 
@@ -207,11 +209,15 @@ Clear **MLO Name** to use **Export SVG Only**. This uses the last active camera 
 
 For each active floor, the addon renders layers with objects and reads each PNG into a packed PBM mask. Potrace traces masks with visible pixels. **Fill Background** creates a solid SVG layer directly, and the automatic shell outline can be generated without a separate walls render. JPEXS imports the merged floor SVGs into the GFX template and applies the MLO name, hash, scale, and placement.
 
+Standard 8-bit RGB and RGBA PNGs are read in 128-row bands using OpenImageIO bundled with Blender 5.3. No extra installation is required. For 16-bit images, interlaced PNGs or builds without OpenImageIO, Blender decodes the full image to preserve its handling of color and alpha. Large renders still require sufficient graphics and system memory.
+
 Only cameras corresponding to the current detected FloorIDs are used. Older unused minimap cameras are not exported.
 
 Each floor needs a traced contour in Shell, Entity, Walls or Custom Paint. **Fill Background** alone cannot satisfy this check. If a floor is empty, the entire export stops before replacing any previous SVG or GFX files. Check the reported floor's camera position, clipping range and object visibility.
 
 If a render layer fails, **Create GFX** reports the floor, layer, and failing step. It restores the active camera and render settings on completion or cancellation.
+
+The addon checks for the bundled Potrace executable before rendering. Each Potrace call has a 120-second limit. FFDec has 60 seconds for each XML conversion and 180 seconds for **Import Shapes**. These limits apply per call. Blender waits synchronously. On timeout Windows stops the current tool and its child processes, including any JVM it launched. The previous export stays in place.
 
 ---
 

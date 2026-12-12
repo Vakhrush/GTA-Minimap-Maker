@@ -1,13 +1,32 @@
 """Viewport state and measurements scoped to one minimap export."""
 
 from contextlib import contextmanager
+import os
 from time import perf_counter
+
+
+def process_memory():
+    """Return Blender's current and lifetime peak working set in MiB on Windows."""
+    if os.name != 'nt':
+        return None
+    import ctypes as ct
+
+    class Counters(ct.Structure):
+        _fields_ = [('size', ct.c_ulong), ('faults', ct.c_ulong),
+                    ('peak', ct.c_size_t), ('current', ct.c_size_t), ('rest', ct.c_size_t * 6)]
+
+    counts = Counters()
+    counts.size = ct.sizeof(counts)
+    if ct.WinDLL('psapi').GetProcessMemoryInfo(ct.c_void_p(-1), ct.byref(counts), counts.size):
+        return round(counts.current / 2**20), round(counts.peak / 2**20)
+    return None
 
 
 class ExportPerformance:
     def __init__(self, enabled):
         self.enabled = enabled
         self.started = perf_counter() if enabled else None
+        self.memory_before = process_memory() if enabled else None
         self.times = {}
         self.writes = 0
 
@@ -27,6 +46,10 @@ class ExportPerformance:
             for stage, seconds in self.times.items():
                 print(f'[Performance] {stage}: {seconds:.4f} s')
             print(f'[Performance] hide_viewport writes: {self.writes}')
+            memory = process_memory()
+            if memory and self.memory_before:
+                print(f'[Performance] Blender memory before/after: {self.memory_before[0]}/{memory[0]} MiB')
+                print(f'[Performance] Blender process peak (since launch): {memory[1]} MiB')
             print(f'[Performance] Total: {perf_counter() - self.started:.4f} s')
 
 

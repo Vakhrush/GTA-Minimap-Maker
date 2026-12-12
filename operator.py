@@ -2,9 +2,10 @@ import bpy
 import locale
 import math
 import os
-import subprocess
+from contextlib import nullcontext
 
-import numpy as np
+from .external_tools import run_external
+from .png_mask import save_potrace_ready as _save_potrace_ready
 from datetime import datetime
 from functools import partial
 from pathlib import Path
@@ -36,10 +37,9 @@ def debug_print(category, *args, **kwargs):
         print(*args, **kwargs)
 
 
-def run_external(*args, debug_category, **kwargs):
-    if not kwargs.get("capture_output") and not debug_enabled(debug_category):
-        kwargs.update(stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-    return subprocess.run(*args, **kwargs)
+POTRACE = Path(__file__).parent / 'potrace.exe'
+POTRACE_TIMEOUT = 120
+FFDEC_TIMEOUTS = {'-swf2xml': 60, '-xml2swf': 60, '-importShapes': 180}
 
 
 def java_installed(ffdec_dir=None):
@@ -115,10 +115,8 @@ def ffdec_error_detail(output):
 
 def run_ffdec(ffdec, *ffdec_args):
     stage = ffdec_args[0]
-    try:
-        result = run_external([str(ffdec), *map(str, ffdec_args)], debug_category="gfx", capture_output=True)
-    except OSError as exc:
-        raise RuntimeError(f"Could not start FFDec ({stage}): {exc}") from exc
+    result = run_external([str(ffdec), *map(str, ffdec_args)], timeout=FFDEC_TIMEOUTS[stage],
+                          label=f'FFDec ({stage})')
 
     stdout = decode_ffdec_output(result.stdout)
     stderr = decode_ffdec_output(result.stderr)
@@ -385,7 +383,8 @@ def export_directory(prefs):
     return directory.resolve() / f'Minimap_{blend_name}'
 
 
-def build_gfx(target_dir, mlo_name, floor_data, *, output_dir=None):
+def build_gfx(target_dir, mlo_name, floor_data, *, output_dir=None, performance=None):
+    measure = performance.measure if performance is not None else nullcontext
     prefs = bpy.context.preferences.addons[__package__].preferences
     author = getattr(prefs, 'author', '')
     if re.search(r"[\x00-\x08\x0b\x0c\x0e-\x1f\ud800-\udfff\ufffe\uffff]", author):
@@ -414,11 +413,22 @@ def build_gfx(target_dir, mlo_name, floor_data, *, output_dir=None):
             filename = f"{shape_id}.svg"
             shutil.copy2(target_dir / filename, shapes_dir / filename)
 
-        run_ffdec(ffdec, "-swf2xml", template_gfx, temp_xml)
+        with measure('FFDec SWF to XML'):
+            run_ffdec(ffdec, "-swf2xml", template_gfx, temp_xml)
+        if not temp_xml.is_file() or not temp_xml.stat().st_size:
+            raise RuntimeError('FFDec (-swf2xml) did not produce XML.')
+        try:
+            ET.parse(temp_xml)
+        except ET.ParseError as exc:
+            raise RuntimeError(f'FFDec (-swf2xml) produced invalid XML: {exc}') from exc
         xml = update_gfx_xml(temp_xml.read_text(encoding="utf-8"), mlo_name, hash_value, floor_data, author)
         temp_xml.write_text(xml, encoding="utf-8")
-        run_ffdec(ffdec, "-xml2swf", temp_xml, temp_swf)
-        result = run_ffdec(ffdec, "-importShapes", temp_swf, staged_gfx, shapes_dir)
+        with measure('FFDec XML to SWF'):
+            run_ffdec(ffdec, "-xml2swf", temp_xml, temp_swf)
+        if not temp_swf.is_file() or not temp_swf.stat().st_size:
+            raise RuntimeError('FFDec (-xml2swf) did not produce a movie.')
+        with measure('FFDec Import Shapes'):
+            result = run_ffdec(ffdec, "-importShapes", temp_swf, staged_gfx, shapes_dir)
         verify_ffdec_shape_import(result, shape_ids)
 
         if not staged_gfx.is_file():
@@ -426,7 +436,8 @@ def build_gfx(target_dir, mlo_name, floor_data, *, output_dir=None):
         with staged_gfx.open("rb") as stream:
             header = stream.read(8)
         # The bundled template is uncompressed, so its GFX length is the file size.
-        if len(header) != 8 or header[:3] != b"GFX" or int.from_bytes(header[4:], "little") != staged_gfx.stat().st_size:
+        if (len(header) != 8 or header[:3] != b"GFX" or staged_gfx.stat().st_size <= 8
+                or int.from_bytes(header[4:], "little") != staged_gfx.stat().st_size):
             raise RuntimeError("FFDec produced an invalid or incomplete GFX file")
 
         staged_gfx.replace(final_gfx)
@@ -521,55 +532,15 @@ def get_object_hierarchy(root_object):
     return [root_object, *root_object.children_recursive]
 
 
-def _save_potrace_ready(png_path, out_path, bg_color, *, transparency_background=None):
-    """Write a top-down PBM and report whether it contains any foreground pixels."""
-    image = bpy.data.images.load(str(png_path))
-    try:
-        width, height = image.size
-        channels = image.channels
-        if not width or not height or channels < 3:
-            raise ValueError(f"Invalid render image: {png_path.name}")
-        depth = image.depth
-        pixels = np.empty((height, width, channels), dtype=np.float32)
-        image.pixels.foreach_get(pixels.reshape(-1))
-    finally:
-        bpy.data.images.remove(image)
-
-    # Blender exposes opaque RGB PNGs as RGBA pixels with a synthesized alpha.
-    # Their original save/reload path discarded the alpha from background cleanup.
-    compare_background = channels < 4 or depth not in (24, 48, 96)
-    color = transparency_background if channels >= 4 and transparency_background is not None else bg_color
-    background = np.asarray(color[:3], dtype=np.float64)
-    has_foreground = False
-    with out_path.open('wb') as stream:
-        stream.write(f"P4\n{width} {height}\n".encode('ascii'))
-        # Process short bands to bound the temporary RGB and mask arrays.
-        for top in range(height, 0, -128):
-            band = pixels[max(0, top - 128):top][::-1]
-            foreground = band[..., 3] > 0.5 if channels >= 4 else None
-            if foreground is None or (compare_background and foreground.any()):
-                delta = band[..., :3] - background
-                np.abs(delta, out=delta)
-                different_color = np.any(delta > 1e-6, axis=-1)
-                if foreground is None:
-                    foreground = different_color
-                else:
-                    foreground &= different_color
-            has_foreground = has_foreground or bool(foreground.any())
-            stream.write(np.packbits(foreground, axis=1, bitorder='big').tobytes())
-    return has_foreground, (width, height)
-
-
 def run_potrace(pbm_path, svg_path):
-    potrace_path = Path(__file__).parent / "potrace.exe"
     result = run_external(
         [
-            str(potrace_path), str(pbm_path), "-s", "--alphamax", "1.0",
+            str(POTRACE), str(pbm_path), "-s", "--alphamax", "1.0",
             "--opttolerance", "2.0", "--turdsize", "20", "-o", str(svg_path),
         ],
-        debug_category="svg", capture_output=True,
+        label='Potrace', timeout=POTRACE_TIMEOUT,
     )
-    diagnostics = decode_ffdec_output(result.stderr).strip()
+    diagnostics = decode_ffdec_output(result.stderr or result.stdout).strip()
     if result.returncode != 0:
         reason = f": {diagnostics}" if diagnostics else ""
         raise RuntimeError(f"Potrace exited with code {result.returncode}{reason}")
@@ -909,10 +880,10 @@ class GTAMINIMAP_OT_make_shot(bpy.types.Operator):
                         with measure(stage):
                             self.render_layer(context, viewport, png_path, background)
                         stage = "PNG to PBM"
-                        with measure(stage):
-                            has_foreground, frame_size = _save_potrace_ready(
-                                png_path, pbm_path, bg_color, transparency_background=background,
-                            )
+                        has_foreground, frame_size = _save_potrace_ready(
+                            png_path, pbm_path, bg_color, transparency_background=background,
+                            performance=layers.performance,
+                        )
                         if not has_foreground:
                             debug_print("svg", f"[Potrace] Skipped {layer} (empty mask)")
                             continue
@@ -920,15 +891,17 @@ class GTAMINIMAP_OT_make_shot(bpy.types.Operator):
                         with measure(stage):
                             if not run_potrace(pbm_path, svg_path):
                                 raise RuntimeError("No SVG was produced")
-                        stage = "SVG color"
+                        stage = "Potrace SVG validation"
                         with measure('SVG assembly'):
-                            recolor_svg(svg_path, layers.colors[layer])
                             traced = ET.parse(svg_path).getroot()
                         if traced.tag.rsplit('}', 1)[-1] != 'svg':
                             raise ValueError("Potrace output does not contain an SVG")
                         # Potrace can discard all foreground pixels as small specks.
                         if not any(path.get('d', '').strip() for path in traced.iterfind('.//{*}path')):
                             continue
+                        stage = "SVG color"
+                        with measure('SVG assembly'):
+                            recolor_svg(svg_path, layers.colors[layer])
                         svg_layers[layer] = svg_path
                     except Exception as exc:
                         raise RuntimeError(f"{layer} layer ({stage}): {exc}") from exc
@@ -1015,6 +988,8 @@ class GTAMINIMAP_OT_make_shot(bpy.types.Operator):
         has_basement = -1 in expected_ids
         try:
             target_dir = export_directory(prefs)
+            if not POTRACE.is_file() or not POTRACE.stat().st_size:
+                raise ValueError(f'Potrace is missing or empty: {POTRACE}. Restore potrace.exe in the add-on folder.')
             source_dir = source_directory(target_dir, mlo_name or scene.gtaminimap_last_camera_mlo)
             if mlo_name:
                 ffdec_path(prefs)
@@ -1030,13 +1005,15 @@ class GTAMINIMAP_OT_make_shot(bpy.types.Operator):
             return {'CANCELLED'}
 
         performance = ExportPerformance(debug_enabled('performance'))
+        resolution = map_resolution(prefs)
         if performance.enabled:
-            print(f'[Performance] Floors: {len(floor_cameras)}')
+            print(f'[Performance] Floors: {len(floor_cameras)}, resolution: {resolution} x {resolution} '
+                  f'at {scene.render.resolution_percentage}%')
         try:
             with export_workspace as folder:
                 work_dir = Path(folder)
                 floor_data = []
-                with (temporary_render_settings(scene, map_resolution(prefs)),
+                with (temporary_render_settings(scene, resolution),
                       ExportLayers(context, space, export_colors(prefs), performance) as layers):
                     for index, (floor_id, camera, svg_index, character_id) in enumerate(floor_cameras):
                         try:
@@ -1052,8 +1029,7 @@ class GTAMINIMAP_OT_make_shot(bpy.types.Operator):
                 removals = []
                 if mlo_name:
                     try:
-                        with performance.measure('GFX generation'):
-                            build_gfx(work_dir, mlo_name, floor_data, output_dir=work_dir)
+                        build_gfx(work_dir, mlo_name, floor_data, output_dir=work_dir, performance=performance)
                     except Exception as exc:
                         raise RuntimeError(f'GFX export failed: {exc}') from exc
                     outputs.append(work_dir / f"int{joaat(mlo_name)}.gfx")

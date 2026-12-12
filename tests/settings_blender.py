@@ -357,7 +357,7 @@ for keep, fail in [(True, False), (False, False), (False, True), (True, True)]:
             (work_dir / f'{index}.svg').write_text('<svg/>')
             if background_slot:
                 (work_dir / '1.svg').write_text('<svg/>')
-        def fake_gfx(work_dir, *args, output_dir):
+        def fake_gfx(work_dir, *args, output_dir, performance):
             assert (work_dir / '3.svg').exists()
             if fail:
                 raise RuntimeError('test GFX failure')

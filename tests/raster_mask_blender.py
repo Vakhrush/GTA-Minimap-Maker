@@ -5,6 +5,7 @@ from pathlib import Path
 import struct
 import sys
 import tempfile
+from unittest.mock import patch
 from types import SimpleNamespace
 import zlib
 
@@ -78,6 +79,18 @@ with tempfile.TemporaryDirectory(dir=root / 'tests') as folder:
         )
         assert has_foreground and dimensions == (19, 135)
         assert new_mask.read_bytes() == expected_mask(source, channels), (channels, depth)
+        with patch.object(addon.png_mask, 'oiio', None):
+            fallback = work / 'fallback.pbm'
+            current._save_potrace_ready(source, fallback, bg_color, transparency_background=wall_bg)
+            assert fallback.read_bytes() == new_mask.read_bytes()
+
+    source.write_bytes(source.read_bytes()[:-12])
+    try:
+        current._save_potrace_ready(source, new_mask, bg_color)
+    except ValueError as exc:
+        assert 'Incomplete PNG' in str(exc)
+    else:
+        raise AssertionError('Truncated PNG was accepted')
 
     png(source, 19, 135, 4, 8, lambda x, y: (0, 0, 0, 0))
     has_foreground, dimensions = current._save_potrace_ready(source, new_mask, bg_color)

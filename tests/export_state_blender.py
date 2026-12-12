@@ -173,6 +173,8 @@ def fake_trace(pbm, svg):
     assert pbm.read_bytes().startswith(b'P4\n2 2\n')
     if failure == 'potrace' and svg.stem == 'walls' and scene.camera == second_camera:
         raise RuntimeError('simulated Potrace failure')
+    if failure == 'trace_timeout' and scene.camera == second_camera:
+        raise RuntimeError('Potrace timed out after 120 seconds.')
     if failure == 'svg' and scene.camera == second_camera:
         svg.write_text('<invalid/>')
         return True
@@ -183,7 +185,7 @@ def fake_trace(pbm, svg):
     return True
 
 
-def fake_gfx(work_dir, mlo_name, floor_data, *, output_dir):
+def fake_gfx(work_dir, mlo_name, floor_data, *, output_dir, performance):
     assert export_state() == initial_state
     assert [character_id for character_id, _, _ in floor_data] == [3, 5]
     assert {path.name for path in work_dir.iterdir()} == {'1.svg', '3.svg', '5.svg'}
@@ -193,6 +195,8 @@ def fake_gfx(work_dir, mlo_name, floor_data, *, output_dir):
     gfx_calls.append(failure)
     if failure == 'gfx':
         raise RuntimeError('simulated FFDec failure')
+    if failure == 'gfx_timeout':
+        raise RuntimeError('FFDec (-importShapes) timed out after 180 seconds.')
     (output_dir / gfx_name).write_bytes(b'new')
 
 
@@ -224,6 +228,8 @@ with patch.object(op, 'bpy', RenderBpy()), patch.object(op, 'run_potrace', fake_
             assert not render_calls and not gfx_calls
 
         prefs.jpexs_path = ''
+        with patch.object(op, 'POTRACE', good_directory / 'absent.exe'):
+            expect_preflight_error('Potrace is missing')
         expect_preflight_error('Set JPEXS Folder')
         prefs.jpexs_path = folder
         expect_preflight_error('FFDec was not found')
@@ -260,8 +266,9 @@ with patch.object(op, 'bpy', RenderBpy()), patch.object(op, 'run_potrace', fake_
 
     for failure, detail in [('cancel', 'CANCELLED'), ('missing', 'did not write a PNG'),
                             ('exception', 'simulated OpenGL failure'), ('potrace', 'simulated Potrace failure'),
-                            ('pbm', 'PNG to PBM'), ('svg', 'SVG color'),
+                            ('pbm', 'PNG to PBM'), ('svg', 'Potrace SVG validation'),
                             ('empty', 'No visible geometry'), ('specks', 'No visible geometry'),
+                            ('trace_timeout', 'Potrace timed out'), ('gfx_timeout', 'FFDec (-importShapes) timed out'),
                             ('gfx', 'simulated FFDec failure'), (None, '')]:
         with tempfile.TemporaryDirectory(dir=root / 'tests') as folder:
             prefs.output_path = folder
@@ -279,7 +286,7 @@ with patch.object(op, 'bpy', RenderBpy()), patch.object(op, 'run_potrace', fake_
                 assert failure is not None and detail in str(exc), exc
                 if failure in ('empty', 'specks'):
                     assert 'FloorID 1:' in str(exc), exc
-                elif failure != 'gfx':
+                elif failure not in ('gfx', 'gfx_timeout'):
                     assert 'FloorID 1: walls layer' in str(exc), exc
             assert export_state() == initial_state, failure
             assert {path.name for path in target.iterdir() if path.is_dir()} == {'Sources'}, failure
@@ -291,7 +298,7 @@ with patch.object(op, 'bpy', RenderBpy()), patch.object(op, 'run_potrace', fake_
             else:
                 assert not list(target.rglob('*.svg'))
 
-assert gfx_calls == ['gfx', None]
+assert gfx_calls == ['gfx_timeout', 'gfx', None]
 addon.unregister()
 bpy.context.preferences.addons.remove(entry)
 del bpy.types.Scene.sollumz_show_collisions

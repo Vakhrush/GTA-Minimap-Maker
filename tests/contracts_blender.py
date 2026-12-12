@@ -92,9 +92,11 @@ def gfx_validation(work, camera):
 
     def fake_ffdec(exe, stage, source, dest, *args):
         if stage == '-swf2xml':
-            dest.write_text('<xml/>')
+            if payload != b'missing XML':
+                dest.write_text('<broken' if payload == b'bad XML' else '<xml/>')
         elif stage == '-xml2swf':
-            dest.write_bytes(b'swf')
+            if payload != b'missing SWF':
+                dest.write_bytes(b'swf')
         else:
             assert stage == '-importShapes'
             dest.write_bytes(payload)
@@ -102,7 +104,11 @@ def gfx_validation(work, camera):
 
     with patch.object(op, 'run_ffdec', fake_ffdec):
         for payload, stdout, message in [
+            (b'missing XML', report, 'did not produce XML'),
+            (b'bad XML', report, 'produced invalid XML'),
+            (b'missing SWF', report, 'did not produce a movie'),
             (b'GFX', report, 'invalid or incomplete'),
+            (b'GFX0\x08\0\0\0', report, 'invalid or incomplete'),
             (b'BAD0\x08\0\0\0', report, 'invalid or incomplete'),
             (b'GFX0\x09\0\0\0', report, 'invalid or incomplete'),
             (b'', report.replace(b'2 shapes', b'1 shapes'), 'imported 1 of 2'),
@@ -264,7 +270,7 @@ def source_isolation(work):
     def fake_floor(context, prefs, folder, viewport, index, background_slot, layers):
         (folder / f'{index}.svg').write_text(scene.mlo_name)
 
-    def fake_gfx(folder, name, floors, *, output_dir):
+    def fake_gfx(folder, name, floors, *, output_dir, performance):
         (output_dir / f'int{op.joaat(name)}.gfx').write_text(name)
 
     instance = NS(report=lambda level, message: print(message), export_floor=fake_floor)

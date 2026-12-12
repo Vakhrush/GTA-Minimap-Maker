@@ -13,6 +13,7 @@ HERE = Path(__file__).resolve().parent
 SUITES = {
     'floor_cameras_blender': ['FLOOR_CAMERAS'],
     'export_state_blender': ['EXPORT_STATE_TESTS'],
+    'external_tools_blender': ['EXTERNAL_TOOLS'],
     'raster_mask_blender': ['RASTER_MASK_TESTS'],
     'contracts_blender': ['FLOOR_IDS', 'ROLLBACK', 'GFX_VALIDATION', 'GFX_OFFSETS',
                           'CAMERA_PREFLIGHT', 'HIDDEN_MESH', 'EMPTY_FLOOR', 'SOURCE_ISOLATION', 'CONTRACTS'],
@@ -68,7 +69,7 @@ def main():
             if line.startswith('XFAIL '):
                 print(line)
                 xfails += 1
-            elif line.startswith(('BENCHMARK_RESULT ', 'GEOMETRY_MS ', 'Blender 5.')):
+            elif line.startswith(('BENCHMARK_RESULT ', 'GEOMETRY_MS ', 'Blender 5.', '[Performance] ')):
                 print(line)
         markers = [check if bench else check + '_PASSED' for check in checks]
         missing = [m for m in markers if not any(s.split(':')[0].split(' ')[0] == m for s in lines)]

@@ -167,6 +167,8 @@ def run():
     prefs.jpexs_path = ffdec
     if size:
         return scale_test(addon, prefs, root, *map(int, size))
+    prefs.debug_info = prefs.debug_performance = True
+    prefs.debug_gfx = prefs.debug_scene = prefs.debug_camera = False
     scene = bpy.context.scene
     scene.mlo_name = 'performance_test'
     cube = scene.objects['Cube']
