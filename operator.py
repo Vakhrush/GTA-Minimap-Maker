@@ -4,7 +4,7 @@ import math
 import os
 from contextlib import nullcontext
 
-from .external_tools import run_external
+from .external_tools import complete, external_steps
 from .png_mask import save_potrace_ready as _save_potrace_ready
 from datetime import datetime
 from functools import partial
@@ -17,7 +17,8 @@ from xml.sax.saxutils import escape
 from .floor_geometry import apply_floor_range, detect_floor_bounds
 from .export_layers import ExportLayers, ExportPerformance
 from .camera_geometry import camera_vertical_range, fit_camera, temporary_mlo_visibility, validate_export_camera
-from .floor_cameras import floor_camera_name, floor_entries, linked_camera, prepare_floor_cameras
+from .floor_cameras import floor_camera_name, floor_entries, linked_camera, prepare_floor_cameras, visible_floor_entries
+from . import export_session
 from .preferences import map_resolution, background_options
 from .scene_visibility import hide_mlo_doors, hide_collisions
 from .scene_state import active_preview, begin_preview, end_preview, temporary_render_settings
@@ -114,8 +115,12 @@ def ffdec_error_detail(output):
 
 
 def run_ffdec(ffdec, *ffdec_args):
+    return complete(ffdec_steps(ffdec, *ffdec_args))
+
+
+def ffdec_steps(ffdec, *ffdec_args):
     stage = ffdec_args[0]
-    result = run_external([str(ffdec), *map(str, ffdec_args)], timeout=FFDEC_TIMEOUTS[stage],
+    result = yield from external_steps([str(ffdec), *map(str, ffdec_args)], timeout=FFDEC_TIMEOUTS[stage],
                           label=f'FFDec ({stage})')
 
     stdout = decode_ffdec_output(result.stdout)
@@ -384,6 +389,10 @@ def export_directory(prefs):
 
 
 def build_gfx(target_dir, mlo_name, floor_data, *, output_dir=None, performance=None):
+    return complete(gfx_steps(target_dir, mlo_name, floor_data, output_dir=output_dir, performance=performance))
+
+
+def gfx_steps(target_dir, mlo_name, floor_data, *, output_dir=None, performance=None):
     measure = performance.measure if performance is not None else nullcontext
     prefs = bpy.context.preferences.addons[__package__].preferences
     author = getattr(prefs, 'author', '')
@@ -413,8 +422,9 @@ def build_gfx(target_dir, mlo_name, floor_data, *, output_dir=None, performance=
             filename = f"{shape_id}.svg"
             shutil.copy2(target_dir / filename, shapes_dir / filename)
 
+        yield 'FFDec: SWF to XML'
         with measure('FFDec SWF to XML'):
-            run_ffdec(ffdec, "-swf2xml", template_gfx, temp_xml)
+            yield from ffdec_steps(ffdec, "-swf2xml", template_gfx, temp_xml)
         if not temp_xml.is_file() or not temp_xml.stat().st_size:
             raise RuntimeError('FFDec (-swf2xml) did not produce XML.')
         try:
@@ -423,12 +433,14 @@ def build_gfx(target_dir, mlo_name, floor_data, *, output_dir=None, performance=
             raise RuntimeError(f'FFDec (-swf2xml) produced invalid XML: {exc}') from exc
         xml = update_gfx_xml(temp_xml.read_text(encoding="utf-8"), mlo_name, hash_value, floor_data, author)
         temp_xml.write_text(xml, encoding="utf-8")
+        yield 'FFDec: XML to SWF'
         with measure('FFDec XML to SWF'):
-            run_ffdec(ffdec, "-xml2swf", temp_xml, temp_swf)
+            yield from ffdec_steps(ffdec, "-xml2swf", temp_xml, temp_swf)
         if not temp_swf.is_file() or not temp_swf.stat().st_size:
             raise RuntimeError('FFDec (-xml2swf) did not produce a movie.')
+        yield 'FFDec: Import Shapes'
         with measure('FFDec Import Shapes'):
-            result = run_ffdec(ffdec, "-importShapes", temp_swf, staged_gfx, shapes_dir)
+            result = yield from ffdec_steps(ffdec, "-importShapes", temp_swf, staged_gfx, shapes_dir)
         verify_ffdec_shape_import(result, shape_ids)
 
         if not staged_gfx.is_file():
@@ -533,7 +545,11 @@ def get_object_hierarchy(root_object):
 
 
 def run_potrace(pbm_path, svg_path):
-    result = run_external(
+    return complete(potrace_steps(pbm_path, svg_path))
+
+
+def potrace_steps(pbm_path, svg_path):
+    result = yield from external_steps(
         [
             str(POTRACE), str(pbm_path), "-s", "--alphamax", "1.0",
             "--opttolerance", "2.0", "--turdsize", "20", "-o", str(svg_path),
@@ -667,6 +683,84 @@ def hierarchy_is_sollumz(hierarchy_objects):
     return any(object_is_sollumz(o) for o in hierarchy_objects)
 
 
+class GTAMINIMAP_OT_view_camera(bpy.types.Operator):
+    """Select this FloorID and enter Camera View in the current viewport"""
+    bl_idname = 'gtaminimap.view_camera'
+    bl_label = 'View Camera'
+    floor_id: bpy.props.IntProperty(options={'HIDDEN', 'SKIP_SAVE'})
+
+    def execute(self, context):
+        scene = context.scene
+        space = context.space_data
+        if not space or space.type != 'VIEW_3D':
+            space = next((a.spaces.active for a in context.screen.areas if a.type == 'VIEW_3D'), None)
+        entry = next((e for e in visible_floor_entries(scene) if e.floor_id == self.floor_id), None)
+        if entry is None or space is None or space.region_3d is None:
+            self.report({'WARNING'}, 'A linked floor camera and 3D viewport are required.')
+            return {'CANCELLED'}
+        scene.gtaminimap_selected_floor = self.floor_id
+        scene.camera = entry.camera
+        if space.use_local_camera:
+            space.camera = entry.camera
+        space.region_3d.view_perspective = 'CAMERA'
+        return {'FINISHED'}
+
+
+class GTAMINIMAP_OT_fit_camera(bpy.types.Operator):
+    """Fit X/Y and orthographic scale to the selected floor without changing Z or clipping"""
+    bl_idname = 'gtaminimap.fit_camera'
+    bl_label = 'Fit Camera'
+    bl_options = {'UNDO'}
+    floor_id: bpy.props.IntProperty(options={'HIDDEN', 'SKIP_SAVE'})
+
+    def execute(self, context):
+        scene = context.scene
+        entry = next((e for e in visible_floor_entries(scene) if e.floor_id == self.floor_id), None)
+        if entry is None:
+            self.report({'WARNING'}, 'Run Refresh Minimap Mode to link the selected camera.')
+            return {'CANCELLED'}
+        addon = context.preferences.addons.get(__package__)
+        prefs = addon.preferences if addon else None
+        render = scene.render
+        old_size = render.resolution_x, render.resolution_y
+        try:
+            render.resolution_x = render.resolution_y = map_resolution(prefs)
+            context.view_layer.update()
+            fit_camera(context, entry.camera, margin=getattr(prefs, 'ortho_scale_margin', 1.0))
+        except (RuntimeError, ValueError) as exc:
+            self.report({'WARNING'}, f'FloorID {self.floor_id}: {exc}')
+            return {'CANCELLED'}
+        finally:
+            render.resolution_x, render.resolution_y = old_size
+        return {'FINISHED'}
+
+
+class GTAMINIMAP_OT_open_folder(bpy.types.Operator):
+    """Open the export folder or this interior's numbered SVG sources"""
+    bl_idname = 'gtaminimap.open_folder'
+    bl_label = 'Open Export Folder'
+    sources: bpy.props.BoolProperty(default=False, options={'SKIP_SAVE'})
+
+    @classmethod
+    def description(cls, context, properties):
+        return 'Open the current MLO source SVG folder' if properties.sources else 'Open the project export folder'
+
+    def execute(self, context):
+        addon = context.preferences.addons.get(__package__)
+        try:
+            path = export_directory(addon.preferences if addon else None)
+            if self.sources:
+                scene = context.scene
+                path = source_directory(path, scene.mlo_name.strip() or scene.gtaminimap_last_camera_mlo)
+            if not path.is_dir():
+                self.report({'WARNING'}, f'No export folder yet. Export files first: {path}')
+                return {'CANCELLED'}
+            return bpy.ops.wm.path_open(filepath=str(path))
+        except (ValueError, OSError, RuntimeError) as exc:
+            self.report({'ERROR'}, str(exc))
+            return {'CANCELLED'}
+
+
 class GTAMINIMAP_OT_apply_floor_range(bpy.types.Operator):
     bl_idname = 'gtaminimap.apply_floor_range'
     bl_label = 'Apply Z Range'
@@ -716,6 +810,7 @@ class GTAMINIMAP_OT_prepare_scene(bpy.types.Operator):
         floor_settings = prepare_floor_cameras(context.scene, floor_ids)
         context.scene.camera = next((entry.camera for entry in floor_settings if entry.floor_id == 0),
                                     floor_settings[0].camera)
+        context.scene.gtaminimap_selected_floor = next(e.floor_id for e in floor_settings if e.camera == context.scene.camera)
 
         # Fit against the same output dimensions used by Refresh and export.
         addon_entry = context.preferences.addons.get(__package__)
@@ -825,7 +920,31 @@ class GTAMINIMAP_OT_make_shot(bpy.types.Operator):
     """Export the prepared minimap"""
     bl_idname = "gtaminimap.make_shot"
     bl_label = "Make Shot"
-    bl_options = {'REGISTER'}
+    target: bpy.props.EnumProperty(items=(
+        ('AUTO', 'Automatic', 'Use GFX when MLO Name is set'),
+        ('GFX', 'Create GFX', 'Build the minimap for all floors'),
+        ('SVG', 'Export SVG Only', 'Save all floor SVGs without running JPEXS'),
+        ('FLOOR', 'Export Current Floor SVG', 'Save only the selected floor SVG')),
+        default='AUTO', options={'HIDDEN', 'SKIP_SAVE'})
+    floor_id: bpy.props.IntProperty(options={'HIDDEN', 'SKIP_SAVE'})
+
+    @classmethod
+    def description(cls, context, properties):
+        return {
+            'GFX': 'Create a GFX for all floors using MLO Name and JPEXS',
+            'SVG': 'Export all numbered SVGs without changing MLO Name or running JPEXS',
+            'FLOOR': 'Export this floor only. Other floor SVGs and GFX files stay unchanged',
+        }.get(properties.target, 'Export the prepared minimap')
+
+    def invoke(self, context, event):
+        return export_session.begin(self, context, self.export_steps(context))
+
+    def modal(self, context, event):
+        return export_session.modal(self, context, event)
+
+    def cancel(self, context):
+        if getattr(self, '_job', None) is export_session.active:
+            export_session.stop_export()
 
     def render_layer(self, context, viewport, png_path, background=None):
         area, region, space = viewport
@@ -875,10 +994,12 @@ class GTAMINIMAP_OT_make_shot(bpy.types.Operator):
                     stage = "visibility"
                     try:
                         debug_print("render", f"[Render] Rendering {layer}: {png_path}")
+                        yield f'{layer.title()}: OpenGL render'
                         layers.switch(layer)
                         stage = "OpenGL render"
                         with measure(stage):
                             self.render_layer(context, viewport, png_path, background)
+                        yield f'{layer.title()}: PNG to PBM'
                         stage = "PNG to PBM"
                         has_foreground, frame_size = _save_potrace_ready(
                             png_path, pbm_path, bg_color, transparency_background=background,
@@ -887,9 +1008,10 @@ class GTAMINIMAP_OT_make_shot(bpy.types.Operator):
                         if not has_foreground:
                             debug_print("svg", f"[Potrace] Skipped {layer} (empty mask)")
                             continue
+                        yield f'{layer.title()}: Potrace'
                         stage = "Potrace"
                         with measure(stage):
-                            if not run_potrace(pbm_path, svg_path):
+                            if not (yield from potrace_steps(pbm_path, svg_path)):
                                 raise RuntimeError("No SVG was produced")
                         stage = "Potrace SVG validation"
                         with measure('SVG assembly'):
@@ -906,6 +1028,7 @@ class GTAMINIMAP_OT_make_shot(bpy.types.Operator):
                     except Exception as exc:
                         raise RuntimeError(f"{layer} layer ({stage}): {exc}") from exc
 
+                yield 'Assembling SVG'
                 if not svg_layers:
                     raise RuntimeError("No visible geometry detected. Check camera position, clipping range and object visibility.")
 
@@ -943,13 +1066,28 @@ class GTAMINIMAP_OT_make_shot(bpy.types.Operator):
             space.overlay.show_overlays = previous_overlays
 
     def execute(self, context):
+        if export_session.active is not None:
+            self.report({'WARNING'}, 'An export is already running.')
+            return {'CANCELLED'}
+        return complete(GTAMINIMAP_OT_make_shot.export_steps(self, context))
+
+    def export_steps(self, context):
         scene = context.scene
         addon = context.preferences.addons.get(__package__)
         prefs = addon.preferences if addon else None
+        target = getattr(self, 'target', 'AUTO')
+        name = scene.mlo_name.strip()
+        if target == 'GFX' and not name:
+            self.report({'WARNING'}, 'Set MLO Name before creating a GFX.')
+            return {'CANCELLED'}
+        mlo_name = name if target in {'AUTO', 'GFX'} else ''
         floor_cameras = active_floor_cameras(scene)
         expected_ids = export_floor_ids(scene)
+        if target == 'FLOOR':
+            floor_cameras = [item for item in floor_cameras if item[0] == self.floor_id]
         found_ids = {floor_id for floor_id, _, _, _ in floor_cameras}
-        missing_ids = [str(floor_id) for floor_id in expected_ids if floor_id not in found_ids]
+        requested_ids = [self.floor_id] if target == 'FLOOR' else expected_ids
+        missing_ids = [str(floor_id) for floor_id in requested_ids if floor_id not in found_ids]
         if missing_ids:
             self.report({'WARNING'}, f"Missing minimap cameras for FloorID {', '.join(missing_ids)}. Run Refresh Minimap Mode.")
             return {'CANCELLED'}
@@ -984,19 +1122,19 @@ class GTAMINIMAP_OT_make_shot(bpy.types.Operator):
             return {'CANCELLED'}
         viewport = area, region, space
 
-        mlo_name = scene.mlo_name.strip()
         has_basement = -1 in expected_ids
         try:
             target_dir = export_directory(prefs)
             if not POTRACE.is_file() or not POTRACE.stat().st_size:
                 raise ValueError(f'Potrace is missing or empty: {POTRACE}. Restore potrace.exe in the add-on folder.')
-            source_dir = source_directory(target_dir, mlo_name or scene.gtaminimap_last_camera_mlo)
+            source_dir = source_directory(target_dir, name or scene.gtaminimap_last_camera_mlo)
             if mlo_name:
                 ffdec_path(prefs)
         except (OSError, ValueError) as exc:
             self.report({'ERROR'}, str(exc))
             return {'CANCELLED'}
 
+        yield export_session.Phase('Exporting minimap', 0, 0.02, 1)
         try:
             target_dir.mkdir(parents=True, exist_ok=True)
             export_workspace = tempfile.TemporaryDirectory(prefix='.minimap_', dir=target_dir, ignore_cleanup_errors=True)
@@ -1013,13 +1151,22 @@ class GTAMINIMAP_OT_make_shot(bpy.types.Operator):
             with export_workspace as folder:
                 work_dir = Path(folder)
                 floor_data = []
-                with (temporary_render_settings(scene, resolution),
+                count = len(floor_cameras)
+                render_end = 0.75 if mlo_name else 0.98
+                with (temporary_render_settings(scene, resolution, space),
                       ExportLayers(context, space, export_colors(prefs), performance) as layers):
+                    steps_per_floor = 3 * sum(bool(group) for group in layers.members.values()) + 1
                     for index, (floor_id, camera, svg_index, character_id) in enumerate(floor_cameras):
                         try:
+                            yield export_session.Phase(
+                                f'Floor {index + 1} of {count}  |  FloorID {floor_id}',
+                                render_end * index / count, render_end * (index + 1) / count, steps_per_floor)
                             scene.camera = camera
-                            self.export_floor(context, prefs, work_dir, viewport, svg_index,
-                                              background_slot=not has_basement and index == 0, layers=layers)
+                            if getattr(space, 'use_local_camera', False):
+                                space.camera = camera
+                            yield from self.export_floor(context, prefs, work_dir, viewport, svg_index,
+                                                         background_slot=bool(mlo_name) and not has_basement and index == 0,
+                                                         layers=layers)
                         except Exception as exc:
                             raise RuntimeError(f"FloorID {floor_id}: {exc}") from exc
                         floor_data.append((character_id, camera.data.ortho_scale, camera))
@@ -1029,7 +1176,8 @@ class GTAMINIMAP_OT_make_shot(bpy.types.Operator):
                 removals = []
                 if mlo_name:
                     try:
-                        build_gfx(work_dir, mlo_name, floor_data, output_dir=work_dir, performance=performance)
+                        yield export_session.Phase('Building GFX', render_end, 0.98, 3)
+                        yield from gfx_steps(work_dir, mlo_name, floor_data, output_dir=work_dir, performance=performance)
                     except Exception as exc:
                         raise RuntimeError(f'GFX export failed: {exc}') from exc
                     outputs.append(work_dir / f"int{joaat(mlo_name)}.gfx")
@@ -1037,6 +1185,7 @@ class GTAMINIMAP_OT_make_shot(bpy.types.Operator):
                     outputs.extend(floor_svgs)
                 else:
                     removals.extend(svg.name for svg in floor_svgs)
+                yield export_session.Phase('Saving minimap', 0.98, 1.0, 1)
                 with performance.measure('Publication'):
                     publish_export(target_dir, source_dir, outputs, removals)
         except Exception as exc:
@@ -1167,6 +1316,9 @@ class GTAMINIMAP_OT_reset_colors(bpy.types.Operator):
         self.report({'INFO'}, "Minimap colors reset.")
         return {'FINISHED'}
 classes = (
+    GTAMINIMAP_OT_view_camera,
+    GTAMINIMAP_OT_fit_camera,
+    GTAMINIMAP_OT_open_folder,
     GTAMINIMAP_OT_prepare_scene,
     GTAMINIMAP_OT_apply_floor_range,
     GTAMINIMAP_OT_make_shot,

@@ -64,8 +64,6 @@ def _windows_command(command, timeout, streams):
             if resume(thread) == 0xffffffff:
                 raise ct.WinError(ct.get_last_error())
             deadline = time.monotonic() + timeout
-            if win.WaitForSingleObject(process, int(timeout * 1000)) == win.WAIT_TIMEOUT:
-                raise subprocess.TimeoutExpired(command, timeout)
             # Some launchers return before the JVM has finished writing output.
             info = Accounting()
             while True:
@@ -75,7 +73,7 @@ def _windows_command(command, timeout, streams):
                     break
                 if time.monotonic() >= deadline:
                     raise subprocess.TimeoutExpired(command, timeout)
-                time.sleep(0.02)
+                yield None  # Let Blender handle Esc and Cancel while the tool runs.
             return win.GetExitCodeProcess(process)
         except BaseException:
             if not terminate(job, 1):
@@ -84,14 +82,30 @@ def _windows_command(command, timeout, streams):
             raise
 
 
+def complete(steps):
+    """System scripts and background tests use the same pipeline without a UI timer."""
+    try:
+        while True:
+            if next(steps) is None:
+                time.sleep(0.02)
+    except StopIteration as done:
+        return done.value
+    finally:
+        steps.close()
+
+
 def run_external(command, *, timeout, label):
+    return complete(external_steps(command, timeout=timeout, label=label))
+
+
+def external_steps(command, *, timeout, label):
     """Keep output off pipes so a child cannot stall cleanup by holding a pipe open."""
     try:
         if os.name != 'nt':
             return subprocess.run(command, capture_output=True, timeout=timeout)
         with (open(os.devnull, 'rb') as stdin, tempfile.TemporaryFile() as out,
               tempfile.TemporaryFile() as err):
-            code = _windows_command(command, timeout, (stdin, out, err))
+            code = yield from _windows_command(command, timeout, (stdin, out, err))
             out.seek(0)
             err.seek(0)
             return subprocess.CompletedProcess(command, code, out.read(), err.read())

@@ -120,6 +120,18 @@ assert abs(lower.data.ortho_scale - 121.2) < 1e-4
 assert abs(upper.data.ortho_scale - 101) < 1e-4
 state['close'](lower.matrix_world.translation, (70, 50, 3.6))
 state['close'](upper.matrix_world.translation, (50, 80, 7.6))
+scene.render.resolution_x, scene.render.resolution_y = 1920, 1080
+lower.location.x = -100
+lower.data.ortho_scale = 5
+clips = lower.data.clip_start, lower.data.clip_end
+assert bpy.ops.gtaminimap.fit_camera(floor_id=0) == {'FINISHED'}
+bpy.context.view_layer.update()
+state['close'](lower.matrix_world.translation, (70, 50, 3.6))
+assert abs(lower.data.ortho_scale - 121.2) < 1e-4
+assert clips == (lower.data.clip_start, lower.data.clip_end)
+assert (scene.render.resolution_x, scene.render.resolution_y) == (1920, 1080)
+assert root.hide_get() and child.hide_get()
+assert abs(upper.data.ortho_scale - 101) < 1e-4
 addon.unregister()
 print('VISIBILITY_TESTS_PASSED: exact projected 1% margin, sensor fit, portrait/landscape/pixel aspect, '
       'independent floor scale, hidden hierarchy and collections restored on success and failure')

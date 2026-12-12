@@ -208,13 +208,20 @@ def run():
                 timings.setdefault(label, []).append(elapsed)
                 print('BENCHMARK_STAGE', variant, quality, label, len(timings[label]), round(elapsed, 2), flush=True)
 
-        setattr(owner, name, timed)
+        def timed_steps(*args, **kwargs):
+            start = perf_counter()
+            try:
+                return (yield from original(*args, **kwargs))
+            finally:
+                timings.setdefault(label, []).append(perf_counter() - start)
+
+        setattr(owner, name, timed_steps if name.endswith('_steps') else timed)
 
     track(op.GTAMINIMAP_OT_make_shot, 'render_layer', 'render')
     track(op, '_save_potrace_ready', 'pbm')
-    track(op, 'run_potrace', 'potrace')
+    track(op, 'potrace_steps', 'potrace')
     track(op, 'merge_svg_layers', 'merge')
-    track(op, 'build_gfx', 'gfx')
+    track(op, 'gfx_steps', 'gfx')
     with tempfile.TemporaryDirectory(dir=root / 'tests', prefix='performance_') as scratch:
         prefs.output_path = scratch
         with bpy.context.temp_override(area=area, region=region):

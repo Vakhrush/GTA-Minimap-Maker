@@ -64,6 +64,10 @@ def visible_floor_entries(scene):
     return [entry for entry in floor_entries(scene) if linked_camera(scene, entry) is not None]
 
 
+def selected_floor(scene, cameras):
+    return next((entry for entry in cameras if entry.floor_id == scene.gtaminimap_selected_floor), cameras[0])
+
+
 def _minimap_collection(scene):
     children = scene.collection.children
     collection = next((child for child in children if child.get('_gtaminimap_cameras')), None)

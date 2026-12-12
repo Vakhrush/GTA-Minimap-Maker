@@ -91,6 +91,7 @@ def gfx_validation(work, camera):
               b'Importing character 3 from file 3.svg\n2 shapes successfully imported\n')
 
     def fake_ffdec(exe, stage, source, dest, *args):
+        yield from ()
         if stage == '-swf2xml':
             if payload != b'missing XML':
                 dest.write_text('<broken' if payload == b'bad XML' else '<xml/>')
@@ -102,7 +103,7 @@ def gfx_validation(work, camera):
             dest.write_bytes(payload)
             return NS(stdout=stdout)
 
-    with patch.object(op, 'run_ffdec', fake_ffdec):
+    with patch.object(op, 'ffdec_steps', fake_ffdec):
         for payload, stdout, message in [
             (b'missing XML', report, 'did not produce XML'),
             (b'bad XML', report, 'produced invalid XML'),
@@ -243,7 +244,7 @@ def visibility(work):
         try:
             context = NS(scene=empty_scene)
             with op.ExportLayers(context, space, op.export_colors(prefs), op.ExportPerformance(False)) as layers:
-                op.GTAMINIMAP_OT_make_shot.export_floor(NS(), context, prefs, work, viewport, 7, False, layers)
+                op.complete(op.GTAMINIMAP_OT_make_shot.export_floor(NS(), context, prefs, work, viewport, 7, False, layers))
         except RuntimeError as exc:
             assert 'No visible geometry' in str(exc)
         else:
@@ -268,13 +269,15 @@ def source_isolation(work):
         raise AssertionError(invalid)
 
     def fake_floor(context, prefs, folder, viewport, index, background_slot, layers):
+        yield from ()
         (folder / f'{index}.svg').write_text(scene.mlo_name)
 
     def fake_gfx(folder, name, floors, *, output_dir, performance):
+        yield from ()
         (output_dir / f'int{op.joaat(name)}.gfx').write_text(name)
 
     instance = NS(report=lambda level, message: print(message), export_floor=fake_floor)
-    with patch.object(op, 'build_gfx', fake_gfx):
+    with patch.object(op, 'gfx_steps', fake_gfx):
         for name in ('first', 'second'):
             scene.mlo_name = name
             addon.floor_cameras.prepare_floor_cameras(scene, [-1, 0, 2] if name == 'first' else [0])

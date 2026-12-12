@@ -188,12 +188,14 @@ For multi-floor interiors, adjust the cameras' Clip Start / Clip End settings if
 
 Use **Orthographic** cameras with zero **Camera Shift** and positive **Clip Start** below **Clip End**. Keep the original top-down orientation, including rotation around the vertical axis. Check parent transforms, delta transforms and constraints if Blender reports a world rotation error.
 
+Use the arrows or the FloorID menu to switch between linked cameras. **View Camera** returns to the selected view. **Fit Camera** adjusts that floor's X/Y position and orthographic scale while keeping its height and clipping range.
+
 Prepare the visible geometry and colors:
 
 - Hide unnecessary props.
 - Adjust Entity, Shell, and Walls colors.
 - Use **Custom Paint** for helper meshes such as entrances, exits, or map icons. Only one custom color is supported, and it must be different from the other Minimap Colors.
-- Review the Background mode and Wall Thickness in addon preferences.
+- Expand **Export Settings** to adjust quality, manual resolution, background, shell wall thickness and source retention. These controls share the add-on preferences.
 
 Export reads the active 3D viewport's visibility and object colors once for all floors. Objects hidden with **H**, disabled in the viewport, or hidden by their collection stay hidden during layer rendering. Layers with no visible members are skipped. Temporary visibility changes are restored after the last floor or on cancellation.
 
@@ -205,7 +207,9 @@ Use **Exit Minimap Mode** in the same Blender session to restore the active came
 
 Click **Create GFX** in **Solid** shading and Camera View. Before rendering, the addon checks all floor cameras, the output folder and `ffdec-cli.exe` in **JPEXS Folder**. If Room FloorIDs have changed for the selected MLO, run **Refresh Minimap Mode** and review the cameras again. These camera and viewport checks also apply to **Export SVG Only**.
 
-Clear **MLO Name** to use **Export SVG Only**. This uses the last active camera group's MLO folder, or `Sources/` for legacy cameras without a saved MLO name. SVG export works without JPEXS and always saves the numbered floor SVGs.
+Keep **MLO Name** filled in. **Export SVG Only** saves all numbered floor SVGs without running JPEXS. **Export Current Floor SVG** in **Floor Cameras** updates just the selected floor. Both preserve the GFX and use the original JPEXS filenames in `Sources/<MLO Name>/`. With a blank name, SVG export uses the last active camera group's folder or `Sources/` for unnamed legacy cameras.
+
+The panel shows the current floor, stage and progress. Use **Cancel Export** or **Esc** to stop before publication and keep previous files. An individual render or image conversion must finish before Blender can process the request. **Open Export Folder** opens the project output. The adjacent image icon opens the current MLO's SVG folder.
 
 For each active floor, the addon renders layers with objects and reads each PNG into a packed PBM mask. Potrace traces masks with visible pixels. **Fill Background** creates a solid SVG layer directly, and the automatic shell outline can be generated without a separate walls render. JPEXS imports the merged floor SVGs into the GFX template and applies the MLO name, hash, scale, and placement.
 
@@ -217,7 +221,7 @@ Each floor needs a traced contour in Shell, Entity, Walls or Custom Paint. **Fil
 
 If a render layer fails, **Create GFX** reports the floor, layer, and failing step. It restores the active camera and render settings on completion or cancellation.
 
-The addon checks for the bundled Potrace executable before rendering. Each Potrace call has a 120-second limit. FFDec has 60 seconds for each XML conversion and 180 seconds for **Import Shapes**. These limits apply per call. Blender waits synchronously. On timeout Windows stops the current tool and its child processes, including any JVM it launched. The previous export stays in place.
+The addon checks for the bundled Potrace executable before rendering. Each Potrace call has a 120-second limit. FFDec has 60 seconds for each XML conversion and 180 seconds for **Import Shapes**. On Windows the panel accepts cancellation while these tools run. Cancellation or timeout stops the tool and its child processes, including any JVM it launched. Direct script calls using the default execution context remain synchronous.
 
 ---
 

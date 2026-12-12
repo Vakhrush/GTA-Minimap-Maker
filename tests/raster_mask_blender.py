@@ -110,9 +110,9 @@ with tempfile.TemporaryDirectory(dir=root / 'tests') as folder:
     try:
         context = SimpleNamespace(scene=scene)
         with current.ExportLayers(context, viewport, current.export_colors(prefs), current.ExportPerformance(False)) as layers:
-            current.GTAMINIMAP_OT_make_shot.export_floor(
+            current.complete(current.GTAMINIMAP_OT_make_shot.export_floor(
                 SimpleNamespace(), context, prefs, work, (None, None, viewport), 3, True, layers,
-            )
+            ))
     except RuntimeError as exc:
         assert 'No visible geometry' in str(exc)
     else:

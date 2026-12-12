@@ -13,10 +13,10 @@ bl_info = {
 import bpy
 
 from bpy.props import StringProperty, BoolProperty
-from . import floor_cameras, operator, panel, preferences, scene_state
+from . import export_session, floor_cameras, operator, panel, preferences, scene_state
 
 
-modules = (operator, panel, preferences)
+modules = (export_session, operator, panel, preferences)
 
 
 def register():
@@ -41,9 +41,12 @@ def register():
     if addon_entry is not None:
         preferences.migrate_preferences(addon_entry.preferences)
     scene_state.register()
+    bpy.app.handlers.load_pre.append(export_session.stop_export)
 
 
 def unregister():
+    export_session.stop_export()
+    bpy.app.handlers.load_pre.remove(export_session.stop_export)
     scene_state.unregister()
     del bpy.types.Scene.has_basement
     del bpy.types.Scene.mlo_name

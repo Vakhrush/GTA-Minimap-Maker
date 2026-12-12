@@ -31,7 +31,7 @@ class Layout:
         self.items.append(('panel', name, default_closed))
         return self, self if self.expanded else None
 
-    def row(self):
+    def row(self, **kwargs):
         return self
 
     box = row
@@ -72,10 +72,10 @@ legacy_data = bpy.data.cameras.new('MinimapCam_1floor')
 legacy_data.type = 'ORTHO'
 legacy_camera = bpy.data.objects.new('MinimapCam_1floor', legacy_data)
 scene.collection.objects.link(legacy_camera)
-assert not any(item[0] == 'panel' for item in draw_panel())
+assert not any(item[:2] == ('panel', 'gtaminimap_floor_cameras') for item in draw_panel())
 assert addon.operator.active_floor_cameras(scene)[0][1] == legacy_camera
 assert bpy.ops.gtaminimap.prepare_scene() == {'FINISHED'}
-assert ('panel', 'gtaminimap_floor_cameras', True) in draw_panel()
+assert ('panel', 'gtaminimap_floor_cameras', False) in draw_panel()
 assert ('property', 'mode') not in draw_panel()
 assert ('property', 'mode') in draw_panel(True)
 assert ('property', 'lower_z') not in draw_panel(True)
@@ -84,7 +84,7 @@ floor = addon.floor_cameras.floor_entries(scene)[0]
 camera = floor.camera
 assert camera == legacy_camera
 assert bpy.ops.gtaminimap.exit_minimap_mode() == {'FINISHED'}
-assert scene.camera == old_camera and ('label', 'Floor Cameras (1)') in draw_panel()
+assert scene.camera == old_camera and ('label', 'Floor Cameras') in draw_panel()
 
 floor.mode = 'MANUAL_Z'
 floor.lower_z, floor.upper_z = 1.25, 4.5
@@ -116,7 +116,7 @@ else:
 assert (tuple(camera.location), camera.data.clip_start, camera.data.clip_end) == before
 
 scene.mlo_name = 'second_interior'
-assert not any(item[0] == 'panel' for item in draw_panel())
+assert not any(item[:2] == ('panel', 'gtaminimap_floor_cameras') for item in draw_panel())
 assert bpy.ops.gtaminimap.prepare_scene() == {'FINISHED'}
 other = scene.camera
 assert other != camera
@@ -135,15 +135,15 @@ with tempfile.TemporaryDirectory(dir=root / 'tests') as work_dir:
     assert floor.mode == 'MANUAL_Z' and (floor.lower_z, floor.upper_z) == (1.25, 4.5)
     assert floor.camera.name == 'Renamed floor camera'
     assert_range(floor.camera, (1.25, 4.5))
-    assert ('label', 'Floor Cameras (1)') in draw_panel()
+    assert ('label', 'Floor Cameras') in draw_panel()
     bpy.data.objects.remove(floor.camera, do_unlink=True)
-    assert not any(item[0] == 'panel' for item in draw_panel())
+    assert not any(item[:2] == ('panel', 'gtaminimap_floor_cameras') for item in draw_panel())
     assert addon.operator.active_floor_cameras(scene) == []
     assert bpy.ops.gtaminimap.prepare_scene() == {'FINISHED'}
     floor = addon.floor_cameras.floor_entries(scene)[0]
     assert floor.mode == 'MANUAL_Z'
     assert_range(floor.camera, (1.25, 4.5))
-    assert ('label', 'Floor Cameras (1)') in draw_panel()
+    assert ('label', 'Floor Cameras') in draw_panel()
     assert bpy.ops.gtaminimap.exit_minimap_mode() == {'FINISHED'}
 
 print('FLOOR_CAMERAS_PASSED: panel lifecycle, manual range, rollback, camera rename, MLO scope, save/reload and deletion')

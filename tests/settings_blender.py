@@ -116,8 +116,7 @@ current_name = bpy.context.scene.mlo_name
 bpy.context.scene.mlo_name = ' '
 records.clear()
 addon.panel.GTAMINIMAP_PT_panel.draw(SimpleNamespace(layout=Layout(records)), bpy.context)
-button = next(item for item in records if item[1] == 'gtaminimap.make_shot')
-assert button[3] == {'text': 'Export SVG Only', 'icon': 'EXPORT'}
+assert [item[3]['text'] for item in records if item[1] == 'gtaminimap.make_shot'] == ['Create GFX', 'Export SVG Only']
 bpy.context.scene.mlo_name = current_name
 
 # Non-default margins preserve the same formulas.
@@ -298,6 +297,7 @@ for enabled, mode in [(False, 'FILL'), (True, 'FILL'), (True, 'SHELL')]:
         bpy.data.images.remove(image)
         return {'FINISHED'}
     def fake_trace(pbm, svg):
+        yield from ()
         traced.append(svg.name)
         svg.write_text('<svg viewBox="0 0 2 2"><g fill="#000000"><path d="M0 0L2 0L2 2Z"/></g></svg>')
         return True
@@ -312,11 +312,11 @@ for enabled, mode in [(False, 'FILL'), (True, 'FILL'), (True, 'SHELL')]:
         op = SimpleNamespace()
         op.render_layer = operator_type.render_layer.__get__(op)
         with patch.object(addon.operator, 'bpy', RenderBpy()), \
-             patch.object(addon.operator, 'run_potrace', fake_trace), \
+             patch.object(addon.operator, 'potrace_steps', fake_trace), \
              patch.object(addon.operator, 'add_shell_walls', lambda *args: shell_calls.append(args)):
             module = addon.operator
             with module.ExportLayers(bpy.context, space, module.export_colors(prefs), module.ExportPerformance(False)) as layers:
-                operator_type.export_floor(op, bpy.context, prefs, target, (area, region, space), 3, True, layers)
+                module.complete(operator_type.export_floor(op, bpy.context, prefs, target, (area, region, space), 3, True, layers))
         assert (target / '3.svg').exists()
         assert not list(target.glob('*.png')) and not list(target.glob('*.pbm'))
         assert rendered == ['shell.png', 'entity.png'], rendered
@@ -354,16 +354,18 @@ for keep, fail in [(True, False), (False, False), (False, True), (True, True)]:
         sources.mkdir(parents=True)
         (sources / '3.svg').write_text('previous')
         def fake_floor(context, prefs, work_dir, viewport, index, background_slot, layers):
+            yield from ()
             (work_dir / f'{index}.svg').write_text('<svg/>')
             if background_slot:
                 (work_dir / '1.svg').write_text('<svg/>')
         def fake_gfx(work_dir, *args, output_dir, performance):
+            yield from ()
             assert (work_dir / '3.svg').exists()
             if fail:
                 raise RuntimeError('test GFX failure')
             (output_dir / gfx_name).write_bytes(b'GFX')
         op = SimpleNamespace(report=lambda *args: None, export_floor=fake_floor)
-        with patch.object(addon.operator, 'build_gfx', fake_gfx):
+        with patch.object(addon.operator, 'gfx_steps', fake_gfx):
             result = addon.operator.GTAMINIMAP_OT_make_shot.execute(op, bpy.context)
         assert result == ({'CANCELLED'} if fail else {'FINISHED'})
         assert (sources / '3.svg').exists() == (keep or fail)

@@ -133,7 +133,9 @@ def unregister():
 
 
 @contextmanager
-def temporary_render_settings(scene, resolution):
+def temporary_render_settings(scene, resolution, space=None):
+    local = getattr(space, 'use_local_camera', False)
+    local_camera = space.camera if local else None
     render = scene.render
     image = render.image_settings
     camera = scene.camera
@@ -146,6 +148,8 @@ def temporary_render_settings(scene, resolution):
         yield
     finally:
         scene.camera = camera
+        if local:
+            space.camera = local_camera
         render.filepath, render.film_transparent = filepath, film_transparent
         render.resolution_x, render.resolution_y = resolution_before
         image.file_format, image.color_mode, image.color_depth = file_format, color_mode, color_depth

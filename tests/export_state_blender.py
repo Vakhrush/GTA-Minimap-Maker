@@ -170,6 +170,7 @@ def fake_render(**kwargs):
 
 
 def fake_trace(pbm, svg):
+    yield from ()
     assert pbm.read_bytes().startswith(b'P4\n2 2\n')
     if failure == 'potrace' and svg.stem == 'walls' and scene.camera == second_camera:
         raise RuntimeError('simulated Potrace failure')
@@ -186,6 +187,7 @@ def fake_trace(pbm, svg):
 
 
 def fake_gfx(work_dir, mlo_name, floor_data, *, output_dir, performance):
+    yield from ()
     assert export_state() == initial_state
     assert [character_id for character_id, _, _ in floor_data] == [3, 5]
     assert {path.name for path in work_dir.iterdir()} == {'1.svg', '3.svg', '5.svg'}
@@ -210,8 +212,8 @@ class RenderBpy:
 prefs.background_enabled = True
 prefs.background_mode = 'FILL'
 prefs.keep_source_svg = False
-with patch.object(op, 'bpy', RenderBpy()), patch.object(op, 'run_potrace', fake_trace), \
-        patch.object(op, 'build_gfx', fake_gfx):
+with patch.object(op, 'bpy', RenderBpy()), patch.object(op, 'potrace_steps', fake_trace), \
+        patch.object(op, 'gfx_steps', fake_gfx):
     with tempfile.TemporaryDirectory(dir=root / 'tests') as folder:
         good_directory = Path(folder)
         prefs.output_path = folder

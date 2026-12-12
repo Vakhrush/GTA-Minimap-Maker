@@ -44,12 +44,15 @@ def main():
         parser.error('Set --ffdec to the FFDec installation directory')
     suites = dict(SUITES)
     if args.benchmark:
+        suites['modal_blender'] = ['MODAL_EXPORT_PASSED']
         suites['minimap_performance_blender'] = [
             'BENCHMARK_RESULT', 'TWO_MLO_IMPORTS_PASSED', 'EMPTY_UPPER_FLOOR_PASSED']
     passed = failed = xfails = 0
     for name, checks in suites.items():
-        bench = name == 'minimap_performance_blender'
+        bench = name in ('minimap_performance_blender', 'modal_blender')
         cmd = [str(args.blender.resolve())]
+        if name == 'modal_blender':
+            cmd.append('--enable-event-simulate')
         if not bench:
             cmd.append('--background')
         cmd.extend(['--factory-startup', '--disable-autoexec', '--python-exit-code', '1',

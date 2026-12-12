@@ -18,7 +18,11 @@ In the addon panel, click **Refresh minimap**. The addon will automatically do t
 - Use the floor heights to set the cameras' **Clip Start / Clip End** with a small margin, which you can adjust in the addon settings if needed. Clip Start / End is necessary to prevent the cameras from capturing lower floors when saving the `.gfx`.
 - Automatically center each camera on the visible MLO geometry and adjust its **Orthographic Scale** to the MLO bounds with a small margin, which you can also adjust in the addon settings.
 
-Then, when you click **Create .GFX**, the addon does the following:
+Use the arrows or FloorID menu in **Floor Cameras** to switch floors. **View Camera** returns to the camera view. **Fit Camera** adjusts framing while preserving height and clipping.
+
+**Export Current Floor SVG** updates one floor. **Export SVG Only** saves all floors. Keep **MLO Name** filled in so the numbered SVGs go into the correct interior's folder for JPEXS. Both actions preserve the GFX. Use **Cancel Export** or **Esc** to stop. Blender processes cancellation after any active render or image conversion finishes.
+
+Click **Create GFX** to run the full export.
 
 - Captures the shell, entities, and props with `custom_color` separately, processing each floor in turn.
 - Processes the captures with `portrace.exe` using the parameters I set (you can change these in `operator.py`; see `def run_potrace(pbm_path, svg_path)`). `Portrace.exe` produces black-and-white outlines in `.svg` format.
