@@ -1,5 +1,6 @@
 """Bounded execution of the Windows command line tools used during export."""
 
+import locale
 import os
 import subprocess
 import tempfile
@@ -113,3 +114,10 @@ def external_steps(command, *, timeout, label):
         raise RuntimeError(f'{label} timed out after {timeout:g} seconds.') from exc
     except OSError as exc:
         raise RuntimeError(f'Could not run {label}: {exc}') from exc
+
+
+def decode_output(output):
+    try:
+        return output.decode("utf-8")
+    except UnicodeDecodeError:
+        return output.decode(locale.getencoding(), errors="replace")

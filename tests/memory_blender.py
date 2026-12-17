@@ -21,7 +21,6 @@ spec.loader.exec_module(addon)
 entry = bpy.context.preferences.addons.new()
 entry.module = spec.name
 addon.register()
-op = addon.operator
 size, ffdec = sys.argv[sys.argv.index('--') + 1:]
 size = int(size)
 entry.preferences.jpexs_path = ffdec
@@ -71,15 +70,15 @@ with tempfile.TemporaryDirectory(dir=root / 'tests') as folder:
 
     initial = memory()[0]
     start = perf_counter()
-    assert op._save_potrace_ready(png, pbm, (0, 0, 0), transparency_background=(1, 0, 1)) == (True, (size, size))
+    assert addon.png_mask.save_potrace_ready(png, pbm, (0, 0, 0), transparency_background=(1, 0, 1)) == (True, (size, size))
     mask_time = perf_counter() - start
     current, peak = memory()
-    assert op.run_potrace(pbm, svg)
-    op.write_solid_background(work / '1.svg', (size, size), (0, 0, 0))
-    op.build_gfx(work, 'memory_test', [(3, 6, bpy.context.scene.camera)])
+    assert addon.svg_builder.run_potrace(pbm, svg)
+    addon.svg_builder.merge_svg_layers([addon.svg_builder.solid_background((size, size), (0, 0, 0))], work / '1.svg')
+    addon.gfx_builder.build_gfx(work, 'memory_test', [(3, 6, bpy.context.scene.camera)])
     total = perf_counter() - start
     xml = work / 'check.xml'
-    op.run_ffdec(Path(ffdec) / 'ffdec-cli.exe', '-swf2xml', next(work.glob('*.gfx')), xml)
+    addon.gfx_builder.run_ffdec(Path(ffdec) / 'ffdec-cli.exe', '-swf2xml', next(work.glob('*.gfx')), xml)
     records = ET.parse(xml).find(".//item[@shapeId='3']//shapeRecords")
     assert records is not None and len(records)
     print('MEMORY_RESULT', json.dumps(dict(size=size, initial=initial, peak=peak, current=current,

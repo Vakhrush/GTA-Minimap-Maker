@@ -6,6 +6,7 @@ from bpy.props import (
     IntProperty, PointerProperty, StringProperty,
 )
 
+from .diagnostics import debug_enabled, debug_print
 from .camera_geometry import camera_vertical_range
 
 
@@ -126,3 +127,109 @@ def unregister():
     del bpy.types.Scene.gtaminimap_last_camera_mlo
     del bpy.types.Scene.gtaminimap_floor_cameras
     bpy.utils.unregister_class(GTAMINIMAP_PG_floor_camera)
+
+
+def detect_floor_ids(scene):
+    """Read every Room in the target Sollumz 2.9 MLO, independent of selection."""
+    ytyps = getattr(scene, 'ytyps', ())
+    mlos = [a for ytyp in ytyps for a in ytyp.archetypes
+            if a.type == 'sollumz_archetype_mlo']
+    name = scene.mlo_name.strip()
+    archetype = None
+    if name:
+        matches = [a for a in mlos if a.name == name]
+        if len(matches) == 1:
+            archetype = matches[0]
+        elif len(matches) > 1:
+            return [0], "Multiple MLO archetypes match MLO Name. Please use a unique MLO name and refresh again."
+        else:
+            return [0], "MLO Name was not found. Please enter the MLO archetype name and refresh again."
+    else:
+        index = getattr(scene, 'ytyp_index', -1)
+        if 0 <= index < len(ytyps):
+            selected = ytyps[index].selected_archetype
+            if selected is not None and selected.type == 'sollumz_archetype_mlo':
+                archetype = selected
+        if archetype is None:
+            if len(mlos) == 1:
+                archetype = mlos[0]
+            elif len(mlos) > 1:
+                return [0], "Multiple MLO archetypes found. Please enter MLO Name manually and refresh again."
+            else:
+                return [0], "MLO could not be detected automatically. Please enter MLO Name manually and refresh again."
+        scene.mlo_name = archetype.name
+
+    rooms = list(archetype.rooms)
+    debug_print("scene", f"[Minimap] MLO: {archetype.name}")
+    debug_print("scene", f"[Minimap] Rooms / FloorIDs: {[(r.name, r.floor_id) for r in rooms]}")
+    if not rooms:
+        return [0], "The MLO has no Rooms. Using one default floor; assign Room FloorIDs and refresh again."
+    floor_ids = sorted({room.floor_id for room in rooms})
+    debug_print("scene", f"[Minimap] Detected FloorIDs: {floor_ids}")
+    if any(floor_id < -1 or floor_id > 3 for floor_id in floor_ids):
+        return [0], "Room FloorIDs outside -1..3 are not supported by the current GFX template. Using one default floor."
+    return floor_ids, None
+
+
+def export_floor_ids(scene):
+    if scene.gtaminimap_floor_cameras:
+        return [entry.floor_id for entry in floor_entries(scene)]
+    return list(scene.get('_gtaminimap_floor_ids', [0]))
+
+
+def validate_export_floors(scene, floor_ids):
+    name = scene.mlo_name.strip() or scene.gtaminimap_last_camera_mlo
+    if not name:
+        return
+    matches = [a for ytyp in getattr(scene, 'ytyps', ()) for a in ytyp.archetypes
+               if a.type == 'sollumz_archetype_mlo' and a.name == name]
+    if len(matches) > 1:
+        raise ValueError(f'Multiple MLOs named {name}. Use a unique MLO Name and refresh.')
+    if not matches:
+        return  # Standalone camera setups do not require Sollumz.
+    current = sorted({room.floor_id for room in matches[0].rooms}) or [0]
+    if any(i < -1 or i > 3 for i in current):
+        raise ValueError(f'Unsupported Room FloorIDs {current}. Use -1 through 3 and refresh.')
+    if sorted(floor_ids) != current:
+        raise ValueError(f'{name}: Room FloorIDs {current} differ from camera FloorIDs {floor_ids}. '
+                         'Run Refresh Minimap Mode.')
+
+
+def active_floor_cameras(scene, floor_ids=None):
+    if floor_ids is None:
+        floor_ids = export_floor_ids(scene)
+    entries = {entry.floor_id: entry for entry in floor_entries(scene)}
+    cameras = []
+    for floor_id in floor_ids:
+        if floor_id in entries:
+            obj = linked_camera(scene, entries[floor_id])
+        else:
+            # Older .blend files can still export their named cameras before Refresh.
+            obj = scene.objects.get(floor_camera_name(floor_id))
+        if obj is not None and obj.type == 'CAMERA':
+            svg_index = 2 * floor_id + 3
+            cameras.append((floor_id, obj, svg_index, svg_index))
+    if debug_enabled("scene"):
+        used = {camera.name for _, camera, _, _ in cameras}
+        unused = sorted(obj.name for obj in scene.objects
+                        if obj.type == 'CAMERA' and obj.name.startswith('MinimapCam_') and obj.name not in used)
+        debug_print("scene", f"[Minimap] Active FloorIDs: {floor_ids}")
+        debug_print("scene", f"[Minimap] Used cameras: {[camera.name for _, camera, _, _ in cameras]}")
+        debug_print("scene", f"[Minimap] Unused cameras: {unused}")
+    return cameras
+
+
+def camera_setup_message(floor_id, camera, floor_bounds):
+    floor_z = f"[{floor_bounds[0]:.4f}, {floor_bounds[1]:.4f}]" if floor_bounds is not None else "not detected"
+    try:
+        lower, upper = camera_vertical_range(camera)
+        visible_z = f"[{lower:.4f}, {upper:.4f}]"
+    except ValueError:
+        visible_z = "unavailable"
+    x, y, z = camera.matrix_world.translation
+    data = camera.data
+    return (
+        f"[Camera Setup] FloorID {floor_id} ({camera.name}): floor Z={floor_z}, visible Z={visible_z}, "
+        f"position=({x:.4f}, {y:.4f}, {z:.4f}), clip=[{data.clip_start:.4f}, {data.clip_end:.4f}], "
+        f"orthographic_scale={data.ortho_scale:.4f}"
+    )

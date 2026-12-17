@@ -32,25 +32,25 @@ def floors():
     for size in range(1, 6):
         for ids in combinations(range(-1, 4), size):
             mlo.rooms = [NS(floor_id=i, name=str(i)) for i in reversed(ids + ids)]
-            assert op.detect_floor_ids(data) == (list(ids), None)
-            op.validate_export_floors(data, list(ids))
+            assert addon.floor_cameras.detect_floor_ids(data) == (list(ids), None)
+            addon.floor_cameras.validate_export_floors(data, list(ids))
             addon.floor_cameras.prepare_floor_cameras(scene, ids)
-            actual = op.active_floor_cameras(scene)
+            actual = addon.floor_cameras.active_floor_cameras(scene)
             assert [(i, svg, shape) for i, _, svg, shape in actual] == [
                 (i, 3 + i * 2, 3 + i * 2) for i in ids]
             assert len({cam for _, cam, _, _ in actual}) == size
     for ids in ([], [-2], [0, 4]):
         mlo.rooms = [NS(floor_id=i, name=str(i)) for i in ids]
-        result, warning = op.detect_floor_ids(data)
+        result, warning = addon.floor_cameras.detect_floor_ids(data)
         assert result == [0] and warning
     data.ytyps[0].archetypes.append(mlo)
-    assert 'Multiple' in op.detect_floor_ids(data)[1]
+    assert 'Multiple' in addon.floor_cameras.detect_floor_ids(data)[1]
     print('FLOOR_IDS_PASSED')
 
 
 def rollback(work):
     target = work / 'target'
-    sources = op.source_directory(target, 'building')
+    sources = addon.export_files.source_directory(target, 'building')
     sources.mkdir(parents=True)
     (target / 'map.gfx').write_bytes(b'old gfx')
     original = {'3.svg': b'old', '5.svg': b'remove', 'user.txt': b'keep'}
@@ -69,7 +69,7 @@ def rollback(work):
 
     with patch.object(Path, 'replace', fail_last):
         try:
-            op.publish_export(target, sources, outputs, ['5.svg'])
+            addon.export_files.publish_export(target, sources, outputs, ['5.svg'])
         except PermissionError as error:
             assert str(error) == 'file locked'
         else:
@@ -85,7 +85,7 @@ def gfx_validation(work, camera):
     (work / 'ffdec-cli.exe').touch()
     for i in (1, 3):
         (work / f'{i}.svg').write_text('<svg/>')
-    target = work / f'int{op.joaat(scene.mlo_name)}.gfx'
+    target = work / f'int{addon.gfx_builder.joaat(scene.mlo_name)}.gfx'
     target.write_bytes(b'previous')
     report = (b'Importing character 1 from file 1.svg\n'
               b'Importing character 3 from file 3.svg\n2 shapes successfully imported\n')
@@ -103,7 +103,7 @@ def gfx_validation(work, camera):
             dest.write_bytes(payload)
             return NS(stdout=stdout)
 
-    with patch.object(op, 'ffdec_steps', fake_ffdec):
+    with patch.object(addon.gfx_builder, 'ffdec_steps', fake_ffdec):
         for payload, stdout, message in [
             (b'missing XML', report, 'did not produce XML'),
             (b'bad XML', report, 'produced invalid XML'),
@@ -116,7 +116,7 @@ def gfx_validation(work, camera):
             (b'', report.replace(b'3.svg', b'5.svg'), 'did not confirm'),
         ]:
             try:
-                op.build_gfx(work, scene.mlo_name, [(3, 10, camera)])
+                addon.gfx_builder.build_gfx(work, scene.mlo_name, [(3, 10, camera)])
             except RuntimeError as exc:
                 assert message in str(exc), exc
             else:
@@ -141,7 +141,7 @@ def offsets(camera):
 
     def translation():
         bpy.context.view_layer.update()
-        result = op.update_gfx_xml(xml, mlo.name, 42, [(3, 10, camera)], '')
+        result = addon.gfx_builder.update_gfx_xml(xml, mlo.name, 42, [(3, 10, camera)], '')
         matrix = ET.fromstring(result).find('matrix')
         return int(matrix.get('translateX')), int(matrix.get('translateY'))
 
@@ -179,7 +179,7 @@ def preflight(camera, work):
         if reason != 'Solid':
             assert 'FloorID 0' in messages[-1] and camera.name in messages[-1]
 
-    with patch.object(op, 'export_directory', side_effect=ValueError('reached output')) as output:
+    with patch.object(addon.export_pipeline, 'export_directory', side_effect=ValueError('reached output')) as output:
         camera.rotation_euler.x = 0.3
         reject('rotation')
         camera.rotation_euler.x = 0
@@ -229,11 +229,11 @@ def visibility(work):
 
     proxy = NS(ops=NS(render=NS(opengl=render)))
     bpy.context.view_layer.update()
-    with (patch.object(op, 'bpy', proxy), addon.scene_state.temporary_render_settings(scene, 1024),
-          op.ExportLayers(bpy.context, space, op.export_colors(prefs), op.ExportPerformance(False)) as layers):
+    with (patch.object(addon.export_pipeline, 'bpy', proxy), addon.scene_state.temporary_render_settings(scene, 1024),
+          addon.export_layers.ExportLayers(bpy.context, space, addon.preferences.export_colors(prefs), addon.export_layers.ExportPerformance(False)) as layers):
         assert all(obj not in objects for objects in layers.members.values())
         layers.switch('shell')
-        op.GTAMINIMAP_OT_make_shot.render_layer(None, bpy.context, viewport, path)
+        addon.export_pipeline.render_layer(bpy.context, viewport, path)
     assert obj.hide_viewport and len(observed) == 1
     assert observed == [True], 'render_layer revealed a disabled mesh'
     print('HIDDEN_MESH_PASSED')
@@ -243,8 +243,9 @@ def visibility(work):
         prefs.background_enabled, prefs.background_mode = enabled, mode
         try:
             context = NS(scene=empty_scene)
-            with op.ExportLayers(context, space, op.export_colors(prefs), op.ExportPerformance(False)) as layers:
-                op.complete(op.GTAMINIMAP_OT_make_shot.export_floor(NS(), context, prefs, work, viewport, 7, False, layers))
+            with addon.export_layers.ExportLayers(context, space, addon.preferences.export_colors(prefs), addon.export_layers.ExportPerformance(False)) as layers:
+                addon.external_tools.complete(addon.export_pipeline.export_floors(
+                    context, prefs, work, viewport, [(2, None, 7, 7)], False, layers, 0.98))
         except RuntimeError as exc:
             assert 'No visible geometry' in str(exc)
         else:
@@ -257,27 +258,28 @@ def source_isolation(work):
     prefs.output_path = str(work)
     prefs.keep_source_svg = True
     operator = op.GTAMINIMAP_OT_make_shot
-    target = op.export_directory(prefs)
+    target = addon.export_files.export_directory(prefs)
     target.mkdir()
     (target / '3.svg').write_text('legacy')
-    assert op.source_directory(target, '') == target / 'Sources'
+    assert addon.export_files.source_directory(target, '') == target / 'Sources'
     for invalid in ('..', '../outside', 'a/b', r'a\b', 'C:drive', 'a.'):
         try:
-            op.source_directory(target, invalid)
+            addon.export_files.source_directory(target, invalid)
         except ValueError:
             continue
         raise AssertionError(invalid)
 
-    def fake_floor(context, prefs, folder, viewport, index, background_slot, layers):
+    def fake_floors(context, prefs, folder, viewport, cameras, *args):
         yield from ()
-        (folder / f'{index}.svg').write_text(scene.mlo_name)
+        for _, _, index, _ in cameras:
+            (folder / f'{index}.svg').write_text(scene.mlo_name)
 
     def fake_gfx(folder, name, floors, *, output_dir, performance):
         yield from ()
-        (output_dir / f'int{op.joaat(name)}.gfx').write_text(name)
+        (output_dir / f'int{addon.gfx_builder.joaat(name)}.gfx').write_text(name)
 
-    instance = NS(report=lambda level, message: print(message), export_floor=fake_floor)
-    with patch.object(op, 'gfx_steps', fake_gfx):
+    instance = NS(report=lambda level, message: print(message))
+    with patch.object(addon.export_pipeline, 'export_floors', fake_floors), patch.object(addon.gfx_builder, 'gfx_steps', fake_gfx):
         for name in ('first', 'second'):
             scene.mlo_name = name
             addon.floor_cameras.prepare_floor_cameras(scene, [-1, 0, 2] if name == 'first' else [0])

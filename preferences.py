@@ -1,6 +1,23 @@
 import bpy
 
+ENTITY_COLOR = (0.158961, 0.158961, 0.158961, 1.0)
+SHELL_COLOR = (0.302126, 0.302126, 0.302126, 1.0)
+WALLS_COLOR = (0.051269, 0.051269, 0.051269, 1.0)
+COLOR_TOLERANCE = 3
 QUALITY_RESOLUTIONS = {'LOW': 1024, 'MEDIUM': 2048, 'HIGH': 4096, 'ULTRA': 8192}
+
+
+def addon_preferences(context):
+    entry = context.preferences.addons.get(__package__)
+    return entry.preferences if entry else None
+
+
+def export_colors(prefs):
+    return {
+        'walls': tuple(getattr(prefs, 'background_color', WALLS_COLOR)),
+        'shell': tuple(getattr(prefs, 'shell_color', SHELL_COLOR)),
+        'entity': tuple(getattr(prefs, 'entity_color', ENTITY_COLOR)),
+    }
 
 
 def migrate_preferences(prefs):
@@ -40,19 +57,65 @@ def update_shot_quality(self, context):
         self.shot_resolution = QUALITY_RESOLUTIONS.get(self.shot_quality, 2048)
 
 
-class GTAMINIMAP_OT_choose_background(bpy.types.Operator):
-    bl_idname = 'gtaminimap.choose_background'
-    bl_label = 'Choose Background Mode'
-    mode: bpy.props.EnumProperty(items=[('FILL', 'Fill Background', ''), ('SHELL', 'Automatically Create Walls from Shell', '')])
+POTRACE_FIELDS = ('potrace_turdsize', 'potrace_alphamax', 'potrace_opticurve',
+                  'potrace_opttolerance', 'potrace_turnpolicy')
+
+
+def potrace_options(prefs):
+    args = ['--alphamax', str(round(getattr(prefs, 'potrace_alphamax', 1.0), 6)),
+            '--opttolerance', str(round(getattr(prefs, 'potrace_opttolerance', 2.0), 6)),
+            '--turdsize', str(getattr(prefs, 'potrace_turdsize', 20))]
+    if not getattr(prefs, 'potrace_opticurve', True):
+        args.append('--longcurve')
+    policy = getattr(prefs, 'potrace_turnpolicy', 'minority')
+    if policy != 'minority':
+        args.extend(['--turnpolicy', policy])
+    return args
+
+
+class GTAMINIMAP_OT_reset_potrace(bpy.types.Operator):
+    bl_idname = 'gtaminimap.reset_potrace'
+    bl_label = 'Reset Potrace Settings'
 
     def execute(self, context):
         prefs = context.preferences.addons[__package__].preferences
-        prefs.background_mode = self.mode
+        for field in POTRACE_FIELDS:
+            prefs.property_unset(field)
         return {'FINISHED'}
+
+
+def palette_updated(self, context):
+    from .palette import sync_colors
+    sync_colors(self, context)
 
 
 class GTAMINIMAP_Preferences(bpy.types.AddonPreferences):
     bl_idname = __package__
+
+    tab: bpy.props.EnumProperty(items=[('GENERAL', 'General', ''), ('POTRACE', 'Potrace', '')],
+                                options={'SKIP_SAVE'})
+    color_tolerance: bpy.props.IntProperty(
+        name='Color Tolerance', default=COLOR_TOLERANCE, min=0, max=255,
+        description='Maximum difference per sRGB channel. Zero matches exact 8-bit colors')
+    sync_palette: bpy.props.BoolProperty(
+        name='Sync Painted Colors With Palette', default=True, update=palette_updated,
+        description='Keep paint matching Shell, Entity or Walls linked when changing the palette')
+    draw_on_top: bpy.props.BoolProperty(
+        name='Draw On Top', default=False,
+        description='Apply paint above all regular layers, even with a Shell, Entity or Walls color')
+    parallel_vectorization: bpy.props.BoolProperty(
+        name="Parallel Vectorization", default=True,
+        description="Trace up to four color masks at once. Single masks run as usual")
+    potrace_turdsize: bpy.props.IntProperty(name='Turd Size', default=20, min=0,
+        description='Suppress speckles up to this area in pixels')
+    potrace_alphamax: bpy.props.FloatProperty(name='Alpha Max', default=1.0, min=0, max=1.334, precision=3,
+        description='Corner smoothing threshold. Zero keeps polygon corners')
+    potrace_opticurve: bpy.props.BoolProperty(name='Optimize Curves', default=True)
+    potrace_opttolerance: bpy.props.FloatProperty(name='Optimization Tolerance', default=2.0, min=0, precision=3,
+        description='Higher values allow more curve simplification')
+    potrace_turnpolicy: bpy.props.EnumProperty(name='Turn Policy', default='minority',
+        description='How to resolve ambiguous pixel junctions',
+        items=[(key, key.title(), '') for key in ('minority', 'majority', 'black', 'white', 'left', 'right', 'random')])
 
     settings_version: bpy.props.IntProperty(default=0, options={'HIDDEN'})
     manual_quality: bpy.props.BoolProperty(name="Manual", default=False, update=update_shot_quality)
@@ -74,6 +137,9 @@ class GTAMINIMAP_Preferences(bpy.types.AddonPreferences):
     auto_hide_collisions: bpy.props.BoolProperty(name="Automatically Hide Collisions", default=True)
     hide_doors: bpy.props.BoolProperty(name="Hide doors", default=True)
 
+    show_workload_warning: bpy.props.BoolProperty(
+        name="Show Long Export Warning", default=True,
+        description="Ask for confirmation before demanding previews and exports")
     keep_source_svg: bpy.props.BoolProperty(
         name="Keep Source SVG Files",
         description="Keep numbered SVG files in Sources/<MLO Name> after a successful GFX export",
@@ -154,8 +220,7 @@ class GTAMINIMAP_Preferences(bpy.types.AddonPreferences):
         size=4,
         min=0.0,
         max=1.0,
-        # default: #6f6f6fff
-        default=(0.158961, 0.158961, 0.158961, 1.0)
+        default=ENTITY_COLOR, update=palette_updated
     )
 
     shell_color: bpy.props.FloatVectorProperty(
@@ -165,8 +230,7 @@ class GTAMINIMAP_Preferences(bpy.types.AddonPreferences):
         size=4,
         min=0.0,
         max=1.0,
-        # default: #949494ff
-        default=(0.302126, 0.302126, 0.302126, 1.0)
+        default=SHELL_COLOR, update=palette_updated
     )
 
     background_color: bpy.props.FloatVectorProperty(
@@ -176,8 +240,7 @@ class GTAMINIMAP_Preferences(bpy.types.AddonPreferences):
         size=4,
         min=0.0,
         max=1.0,
-        # default: #424242ff
-        default=(0.051269, 0.051269, 0.051269, 1.0)
+        default=WALLS_COLOR, update=palette_updated
     )
 
     show_background: bpy.props.BoolProperty(
@@ -192,9 +255,16 @@ class GTAMINIMAP_Preferences(bpy.types.AddonPreferences):
         default=False
     )
 
+    square_corners: bpy.props.BoolProperty(
+        name="Straighten Shell Corners", default=True,
+        description="Square small bevels between nearly perpendicular edges and align slight axis deviations")
+    world_wall_width: bpy.props.BoolProperty(
+        name="Resolution Independent Walls", default=True,
+        description="Measure thickness in world units using camera scale. Disable for legacy pixel width")
     wall_thickness: bpy.props.FloatProperty(
         name="Wall Thickness",
-        description="Outward shell offset in Blender units",
+        description="Outward Shell offset in world units, or the legacy value when resolution independence is off",
+        precision=4,
         default=0.001,
         min=0.0
     )
@@ -213,6 +283,15 @@ class GTAMINIMAP_Preferences(bpy.types.AddonPreferences):
     def draw(self, context):
         layout = self.layout
         layout.label(text="GTA Minimap Maker Preferences")
+        layout.prop(self, 'tab', expand=True)
+        if self.tab == 'POTRACE':
+            layout.prop(self, 'parallel_vectorization')
+            for field in POTRACE_FIELDS:
+                row = layout.row()
+                row.enabled = field != 'potrace_opttolerance' or self.potrace_opticurve
+                row.prop(self, field)
+            layout.operator('gtaminimap.reset_potrace', icon='FILE_REFRESH')
+            return
         layout.prop(self, "output_path")
         layout.prop(self, "jpexs_path")
         row = layout.row()
@@ -229,6 +308,8 @@ class GTAMINIMAP_Preferences(bpy.types.AddonPreferences):
         box.prop(self, 'entity_color')
         box.prop(self, 'shell_color')
         box.prop(self, 'background_color', text="Walls")
+        box.prop(self, 'color_tolerance')
+        box.prop(self, 'sync_palette')
 
         layout.separator()
         cbox = layout.box()
@@ -248,11 +329,14 @@ class GTAMINIMAP_Preferences(bpy.types.AddonPreferences):
         box = layout.box()
         box.prop(self, 'advanced_expanded', icon='TRIA_DOWN' if self.advanced_expanded else 'TRIA_RIGHT', emboss=False)
         if self.advanced_expanded:
+            box.prop(self, 'square_corners')
+            box.prop(self, 'world_wall_width')
             box.prop(self, 'ortho_scale_margin')
             box.prop(self, 'camera_clipping_margin')
             box.prop(self, 'camera_height_offset')
         layout.prop(self, 'auto_hide_collisions')
         layout.prop(self, 'hide_doors')
+        layout.prop(self, 'show_workload_warning')
         layout.prop(self, 'keep_source_svg')
         layout.prop(self, 'debug_info')
         if self.debug_info:
@@ -268,4 +352,4 @@ class GTAMINIMAP_Preferences(bpy.types.AddonPreferences):
 
 
 
-classes = (GTAMINIMAP_Preferences, GTAMINIMAP_OT_choose_background)
+classes = (GTAMINIMAP_Preferences, GTAMINIMAP_OT_reset_potrace)

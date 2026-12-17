@@ -8,6 +8,7 @@ import tempfile
 from unittest.mock import patch
 from types import SimpleNamespace
 import zlib
+import xml.etree.ElementTree as ET
 
 import bpy
 
@@ -19,7 +20,7 @@ spec = importlib.util.spec_from_file_location('raster_mask_test', root / '__init
 addon = importlib.util.module_from_spec(spec)
 sys.modules[spec.name] = addon
 spec.loader.exec_module(addon)
-current = addon.operator
+current = addon.export_pipeline
 
 def expected_mask(source, channels):
     # Blender decodes 16-bit RGBA into premultiplied float colors.
@@ -74,31 +75,31 @@ with tempfile.TemporaryDirectory(dir=root / 'tests') as folder:
         png(source, 19, 135, channels, depth, pixel)
         bg_color = 0.0, 0.0, 0.0, 1.0
         wall_bg = 1.0, 0.0, 1.0
-        has_foreground, dimensions = current._save_potrace_ready(
+        has_foreground, dimensions = addon.png_mask.save_potrace_ready(
             source, new_mask, bg_color, transparency_background=wall_bg,
         )
         assert has_foreground and dimensions == (19, 135)
         assert new_mask.read_bytes() == expected_mask(source, channels), (channels, depth)
         with patch.object(addon.png_mask, 'oiio', None):
             fallback = work / 'fallback.pbm'
-            current._save_potrace_ready(source, fallback, bg_color, transparency_background=wall_bg)
+            addon.png_mask.save_potrace_ready(source, fallback, bg_color, transparency_background=wall_bg)
             assert fallback.read_bytes() == new_mask.read_bytes()
 
     source.write_bytes(source.read_bytes()[:-12])
     try:
-        current._save_potrace_ready(source, new_mask, bg_color)
+        addon.png_mask.save_potrace_ready(source, new_mask, bg_color)
     except ValueError as exc:
         assert 'Incomplete PNG' in str(exc)
     else:
         raise AssertionError('Truncated PNG was accepted')
 
     png(source, 19, 135, 4, 8, lambda x, y: (0, 0, 0, 0))
-    has_foreground, dimensions = current._save_potrace_ready(source, new_mask, bg_color)
+    has_foreground, dimensions = addon.png_mask.save_potrace_ready(source, new_mask, bg_color)
     assert not has_foreground and dimensions == (19, 135)
     assert new_mask.read_bytes() == b'P4\n19 135\n' + bytes(3 * 135)
 
-    current.write_solid_background(work / 'fill.svg', (183, 283), (0.0, 0.0, 0.0))
-    svg = current.ET.parse(work / 'fill.svg').getroot()
+    addon.svg_builder.merge_svg_layers([addon.svg_builder.solid_background((183, 283), (0.0, 0.0, 0.0))], work / 'fill.svg')
+    svg = ET.parse(work / 'fill.svg').getroot()
     assert svg.get('viewBox') == '0 0 183 283' and svg.find('.//{*}path') is not None
 
     scene = bpy.data.scenes.new('empty_scene')
@@ -106,13 +107,11 @@ with tempfile.TemporaryDirectory(dir=root / 'tests') as folder:
     scene.render.resolution_percentage = 50
     prefs = SimpleNamespace(settings_version=2, background_enabled=True, background_mode='FILL')
     viewport = SimpleNamespace(show_gizmo=True, overlay=SimpleNamespace(show_overlays=True))
-    # An empty scene has no render_layer method available, so an accidental render would fail.
     try:
         context = SimpleNamespace(scene=scene)
         with current.ExportLayers(context, viewport, current.export_colors(prefs), current.ExportPerformance(False)) as layers:
-            current.complete(current.GTAMINIMAP_OT_make_shot.export_floor(
-                SimpleNamespace(), context, prefs, work, (None, None, viewport), 3, True, layers,
-            ))
+            addon.external_tools.complete(current.export_floors(
+                context, prefs, work, (None, None, viewport), [(0, None, 3, 3)], True, layers, 0.98))
     except RuntimeError as exc:
         assert 'No visible geometry' in str(exc)
     else:

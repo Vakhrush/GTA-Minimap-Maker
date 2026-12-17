@@ -44,6 +44,9 @@ def draw_cameras(layout, scene):
     row = body.row(align=True)
     row.operator('gtaminimap.view_camera', icon='CAMERA_DATA').floor_id = selected.floor_id
     row.operator('gtaminimap.fit_camera', icon='FULLSCREEN_ENTER').floor_id = selected.floor_id
+    preview = body.operator('gtaminimap.make_shot', text='Preview Minimap', icon='HIDE_OFF')
+    preview.target = 'PREVIEW'
+    preview.floor_id = selected.floor_id
     shot = body.operator('gtaminimap.make_shot', text='Export Current Floor SVG', icon='EXPORT')
     shot.target = 'FLOOR'
     shot.floor_id = selected.floor_id
@@ -59,6 +62,7 @@ def draw_settings(layout, prefs):
     body = section(layout, 'paint', 'Custom Paint')
     if body is not None:
         body.prop(prefs, 'custom_paint_color', text='Color')
+        body.prop(prefs, 'draw_on_top')
         body.operator('gtaminimap.apply_color_selected', icon='BRUSH_DATA')
     body = section(layout, 'export_settings', 'Export Settings')
     if body is not None:

@@ -36,7 +36,7 @@ reset_preferences()
 prefs.show_background = prefs.auto_walls_from_shell = True
 settings.migrate_preferences(prefs)
 assert settings.background_options(prefs) == (False, True)
-assert bpy.ops.gtaminimap.choose_background(mode='SHELL') == {'FINISHED'}
+prefs.background_mode = 'SHELL'
 prefs.background_enabled = False
 assert settings.background_options(prefs) == (False, False)
 prefs.background_enabled = True
@@ -47,6 +47,12 @@ reset_preferences()
 settings.migrate_preferences(prefs)
 assert settings.background_options(prefs) == (False, True)
 assert prefs.keep_source_svg
+assert prefs.square_corners
+prefs.square_corners = False
+settings.migrate_preferences(prefs)
+assert not prefs.square_corners
+prefs.property_unset('square_corners')
+assert prefs.square_corners
 reset_preferences()
 prefs.shot_resolution = 3072
 settings.migrate_preferences(prefs)
@@ -98,11 +104,37 @@ assert any(item[1] == 'camera_height_offset' for item in records)
 names = [item[1] for item in records]
 assert names.index('background_color') < names.index('custom_paint_color') < names.index('background_enabled')
 assert names.index('keep_source_svg') + 1 == names.index('debug_info')
+assert 'color_tolerance' in names and prefs.color_tolerance == 3
+assert 'potrace_alphamax' not in names
+prefs.tab = 'POTRACE'
+records.clear()
+settings.GTAMINIMAP_Preferences.draw(PreferenceView(Layout(records)), bpy.context)
+assert all(any(r[1] == key for r in records) for key in settings.POTRACE_FIELDS)
+assert not any(r[1] == 'color_tolerance' for r in records)
+prefs.tab = 'GENERAL'
+defaults = ['--alphamax', '1.0', '--opttolerance', '2.0', '--turdsize', '20']
+assert settings.potrace_options(prefs) == defaults
+prefs.potrace_turdsize = 9
+prefs.potrace_turnpolicy = 'left'
+prefs.potrace_opticurve = False
+prefs.potrace_alphamax = 0.8
+assert settings.potrace_options(prefs) == ['--alphamax', '0.8', '--opttolerance', '2.0', '--turdsize', '9',
+                                          '--longcurve', '--turnpolicy', 'left']
+assert bpy.ops.gtaminimap.reset_potrace() == {'FINISHED'}
+assert settings.potrace_options(prefs) == defaults
+prefs.entity_color = prefs.shell_color = prefs.background_color = (0, 0, 0, 1)
+assert bpy.ops.gtaminimap.reset_colors() == {'FINISHED'}
+assert all(not prefs.is_property_set(k) for k in ('entity_color', 'shell_color', 'background_color'))
+assert prefs.show_workload_warning and 'show_workload_warning' in names
+records.clear()
+addon.operator.GTAMINIMAP_OT_make_shot.draw(SimpleNamespace(layout=Layout(records), _warning=('Busy',)), bpy.context)
+control = next(item for item in records if item[1] == 'show_workload_warning')
+assert control[3]['invert_checkbox'] and control[3]['text'] == "Don't show this again"
 assert not prefs.debug_performance
 prefs.debug_performance = True
-assert not addon.operator.debug_enabled('performance')
+assert not addon.diagnostics.debug_enabled('performance')
 prefs.debug_info = True
-assert addon.operator.debug_enabled('performance')
+assert addon.diagnostics.debug_enabled('performance')
 records.clear()
 settings.GTAMINIMAP_Preferences.draw(PreferenceView(Layout(records)), bpy.context)
 assert any(item[1] == 'debug_performance' for item in records)
@@ -270,7 +302,6 @@ prefs.auto_hide_collisions = False
 # Potrace. Real mask/recolor/merge code runs; external GFX tools are not launched.
 scene.mlo_name = 'fit_mlo'
 scene.camera = camera
-scene.has_basement = False
 camera.rotation_euler = (0, 0, 0)
 camera.name = 'MinimapCam_export_test'
 area = next(area for area in bpy.context.screen.areas if area.type == 'VIEW_3D')
@@ -308,15 +339,13 @@ for enabled, mode in [(False, 'FILL'), (True, 'FILL'), (True, 'SHELL')]:
     with tempfile.TemporaryDirectory(dir=Path(__file__).parent, prefix='export_test_') as folder:
         target = Path(folder)
         assert target.resolve().parent == Path(__file__).resolve().parent
-        operator_type = addon.operator.GTAMINIMAP_OT_make_shot
-        op = SimpleNamespace()
-        op.render_layer = operator_type.render_layer.__get__(op)
-        with patch.object(addon.operator, 'bpy', RenderBpy()), \
-             patch.object(addon.operator, 'potrace_steps', fake_trace), \
-             patch.object(addon.operator, 'add_shell_walls', lambda *args: shell_calls.append(args)):
-            module = addon.operator
+        with patch.object(addon.export_pipeline, 'bpy', RenderBpy()), \
+             patch.object(addon.svg_builder, 'potrace_steps', fake_trace), \
+             patch.object(addon.svg_builder, 'add_shell_walls', lambda *args: shell_calls.append(args)):
+            module = addon.export_pipeline
             with module.ExportLayers(bpy.context, space, module.export_colors(prefs), module.ExportPerformance(False)) as layers:
-                module.complete(operator_type.export_floor(op, bpy.context, prefs, target, (area, region, space), 3, True, layers))
+                addon.external_tools.complete(module.export_floors(
+                    bpy.context, prefs, target, (area, region, space), [(0, camera, 3, 3)], True, layers, 0.98))
         assert (target / '3.svg').exists()
         assert not list(target.glob('*.png')) and not list(target.glob('*.pbm'))
         assert rendered == ['shell.png', 'entity.png'], rendered
@@ -334,13 +363,13 @@ for name in ('fit_mlo', ''):
     scene.mlo_name = name
     reports = []
     probe = SimpleNamespace(report=lambda level, message: reports.append(message))
-    with patch.object(addon.operator, 'export_directory') as output:
+    with patch.object(addon.export_pipeline, 'export_directory') as output:
         assert addon.operator.GTAMINIMAP_OT_make_shot.execute(probe, bpy.context) == {'CANCELLED'}
         assert not output.called and 'Room FloorIDs [0, 1]' in reports[-1], reports
         assert scene.mlo_name == name
 scene.mlo_name = 'fit_mlo'
 addon.floor_cameras.prepare_floor_cameras(scene, [0, 1])
-gfx_name = f'int{addon.operator.joaat(scene.mlo_name)}.gfx'
+gfx_name = f'int{addon.gfx_builder.joaat(scene.mlo_name)}.gfx'
 for keep, fail in [(True, False), (False, False), (False, True), (True, True)]:
     prefs.keep_source_svg = keep
     with tempfile.TemporaryDirectory(dir=Path(__file__).parent, prefix='gfx_test_') as folder:
@@ -353,9 +382,10 @@ for keep, fail in [(True, False), (False, False), (False, True), (True, True)]:
         sources = target / 'Sources' / 'fit_mlo'
         sources.mkdir(parents=True)
         (sources / '3.svg').write_text('previous')
-        def fake_floor(context, prefs, work_dir, viewport, index, background_slot, layers):
+        def fake_floors(context, prefs, work_dir, viewport, cameras, background_slot, *args):
             yield from ()
-            (work_dir / f'{index}.svg').write_text('<svg/>')
+            for _, _, index, _ in cameras:
+                (work_dir / f'{index}.svg').write_text('<svg/>')
             if background_slot:
                 (work_dir / '1.svg').write_text('<svg/>')
         def fake_gfx(work_dir, *args, output_dir, performance):
@@ -364,8 +394,8 @@ for keep, fail in [(True, False), (False, False), (False, True), (True, True)]:
             if fail:
                 raise RuntimeError('test GFX failure')
             (output_dir / gfx_name).write_bytes(b'GFX')
-        op = SimpleNamespace(report=lambda *args: None, export_floor=fake_floor)
-        with patch.object(addon.operator, 'gfx_steps', fake_gfx):
+        op = SimpleNamespace(report=lambda *args: None)
+        with patch.object(addon.export_pipeline, 'export_floors', fake_floors), patch.object(addon.gfx_builder, 'gfx_steps', fake_gfx):
             result = addon.operator.GTAMINIMAP_OT_make_shot.execute(op, bpy.context)
         assert result == ({'CANCELLED'} if fail else {'FINISHED'})
         assert (sources / '3.svg').exists() == (keep or fail)

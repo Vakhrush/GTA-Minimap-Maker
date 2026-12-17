@@ -20,15 +20,15 @@ The addon automatically renders an orthographic top view, converts it into vecto
 - Automatic SVG generation using Potrace
 - Automatic GFX generation using JPEXS
 - Automatic JOAAT hash generation
-- Custom object painting (only one custom color)
+- Multicolor Custom Paint with optional Draw On Top
 - Ready-to-use GTA V minimap export
 
 ---
 
 ## Requirements
 
-- Blender 5.1+ (earlier versions have not been tested)
-- Sollumz 2.9.0+ (recommended)
+- Blender 5.3+ (tested in 5.3.1)
+- Sollumz 2.9.1 (tested)
 - JPEXS Free Flash Decompiler
 
 ### JPEXS Free Flash Decompiler
@@ -70,7 +70,7 @@ Select an existing directory for generated minimaps. With an empty **Output Path
 
 ### JPEXS Folder
 
-Folder containing **ffdec-cli.exe**.
+Folder containing **ffdec-cli.exe**. The bundled intEXAMPLE.xml skips the first conversion when the GFX, XML and local ffdec.jar match the bundled fingerprints (JPEXS 26.2.1). Otherwise the exporter regenerates XML in the temporary workspace.
 
 Example:
 
@@ -101,9 +101,27 @@ Configure **Entity Color**, **Shell Color**, and **Walls**. The Walls color is a
 
 The same colors are available in the **GTA Tools → GTA Minimap Maker** panel, together with **Reset Minimap Colors**.
 
+### Preview Minimap
+
+In Solid camera view, choose **Floor Cameras → Preview Minimap**. A local browser tab shows the selected floor SVG at the current export settings. Scroll to zoom, drag to pan, double-click to fit and use Grid to toggle the transparency pattern. Blender reuses one temporary page. Preview needs Potrace but does not use JPEXS, the output directory or an existing GFX.
+
 ### Custom Paint
 
-Choose **Custom Paint Color**, select mesh objects, and click **Apply Color To Selected Meshes** in the addon panel. This sets their object color for scene preparation. The current export converts the custom layer to a single white vector layer; it does not preserve multiple custom colors.
+Select meshes, choose a color and click **Apply Color To Selected Meshes**. Drag Walls into Custom Paint to add a missing wall. For a patch over a rug, use the Shell color and enable **Draw On Top** before applying. The patch covers Entity without creating a Shell outline. Reapply with the checkbox off to return to regular color matching. Refresh reapplies saved paint to the meshes.
+
+**Preferences → General → Color Tolerance** defaults to 3 per 8-bit sRGB channel (0 for exact RGB). The closest matching Walls, Shell or Entity color wins. Other colors export in Custom. Within Custom and Draw On Top separately, similar shades merge into the most frequent representative, with ties resolved by RGB order. Blender determines which surface is visible at each pixel within each of these two layers. Avoid exactly coplanar faces. Draw On Top always comes last.
+
+**Sync Painted Colors With Palette** in Preferences → General defaults to on. Applying paint within tolerance of a palette color links that mesh to the matching slot. Changing the slot updates linked meshes and preserves Draw On Top. Turn sync off before applying a fixed color. Refresh older projects before changing their palette.
+
+In Object Mode, press F3 in a 3D viewport for **Select Same Minimap Color** (active mesh and tolerance), **Select Draw On Top**, **Select Custom Painted**, or **Select Unassigned Objects** (no paint and no palette match).
+
+**Preferences → General → Advanced Settings** includes **Straighten Shell Corners** (on by default) for small bevels and slight axis deviations. **Resolution Independent Walls** (on) computes the outline in world units using frame width and orthographic scale. Disable for legacy thickness.
+
+### Potrace
+
+**Parallel Vectorization** is enabled by default. Up to four Potrace processes trace masks from the same render. A single mask always uses one process. Interactive previews and exports require confirmation at 24 paint groups, 80 possible traces, 8192 pixels per side or 256 × 1024² total render pixels. Check **Don't show this again** to immediately disable this prompt for all previews and exports. Re-enable it in **Preferences → General → Show Long Export Warning**. Script execution remains synchronous.
+
+Open **Preferences → Potrace** to adjust Turd Size (20), Alpha Max (1.0), Optimize Curves (on), Optimization Tolerance (2.0) and Turn Policy (Minority). **Reset Potrace Settings** restores only these five options. The default command is unchanged.
 
 ### Background
 
@@ -151,7 +169,7 @@ Enable **Debug Info** and select the categories to write to the Blender system c
 | GFX & FFDec | On | GFX placement, FFDec output and the saved file path |
 | Performance | Off | Floor and object counts, visibility changes, stage timings and total export time |
 
-Enable **Debug Info → Performance** to compare exports in the Blender system console. PNG decoding, PBM generation and each of the three FFDec stages are timed separately. Timings accumulate across all floors. Total time covers the export workspace through publication, excluding camera checks. On cancellation, the console shows the stages reached before the failure.
+Enable **Debug Info → Performance** to compare exports in the Blender system console. PNG decoding, PBM generation and the active FFDec stages are timed separately. Timings accumulate across all floors. Total time covers the export workspace through publication, excluding camera checks. On cancellation, the console shows the stages reached before the failure.
 
 On Windows the log includes Blender's working set before and after export and the process peak since Blender started. This peak includes earlier work in the same session and excludes child processes and GPU memory. Use fresh Blender sessions for comparisons.
 
@@ -194,12 +212,14 @@ Prepare the visible geometry and colors:
 
 - Hide unnecessary props.
 - Adjust Entity, Shell, and Walls colors.
-- Use **Custom Paint** for helper meshes such as entrances, exits, or map icons. Only one custom color is supported, and it must be different from the other Minimap Colors.
+- Use **Custom Paint** for helper meshes such as entrances, exits, or map icons. Use **Draw On Top** for corrections that must cover the regular layers.
 - Expand **Export Settings** to adjust quality, manual resolution, background, shell wall thickness and source retention. These controls share the add-on preferences.
 
-Export reads the active 3D viewport's visibility and object colors once for all floors. Objects hidden with **H**, disabled in the viewport, or hidden by their collection stay hidden during layer rendering. Layers with no visible members are skipped. Temporary visibility changes are restored after the last floor or on cancellation.
+The floor camera renders Shell and Entity together for the Entity mask. Shell blocks props behind it even when X-Ray is enabled in the viewport. The separate Shell pass keeps the floor and its outline intact. Adjust Clip End for lower floors visible through openings.
 
-Use **Exit Minimap Mode** in the same Blender session to restore the active camera, render resolution, viewport shading, object colors, and visibility changed by minimap preparation.
+Export reads the active 3D viewport's visibility and object colors once for all floors. Objects hidden with **H**, disabled in the viewport, or hidden by their collection stay hidden during layer rendering. Each layer is captured across all floor cameras before switching visibility. Empty layers are skipped. SVG stacking order is unchanged. Temporary visibility changes are restored after the last floor or on cancellation.
+
+**Exit Minimap Mode** restores the active camera, resolution, shading, colors and visibility changed during preview. Saving a .blend temporarily restores these settings, then resumes preview. Camera links, manual ranges and paint assignments are saved. Use **Refresh Minimap Mode** after reopening. Saving during an active modal export stops the export before writing the scene, so temporary hidden layers are not stored.
 
 ---
 

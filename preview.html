@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang="en"><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{TITLE} | GTA Minimap Maker</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#181b20;color:#eef1f5;font:14px "Segoe UI",sans-serif;display:flex;flex-direction:column;height:100vh}
+header,footer{display:flex;align-items:center;gap:8px;padding:12px 20px}
+strong{flex:1;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+button{font:inherit;color:inherit;background:#303640;border:1px solid #434b59;padding:6px 12px;border-radius:6px;cursor:pointer}
+button:hover{background:#485467}
+output{text-align:center;width:58px;font-variant-numeric:tabular-nums}
+main{position:relative;flex:1;overflow:hidden;cursor:grab;touch-action:none;background:#242831}
+main.grid{background:repeating-conic-gradient(#2e333c 0% 25%,#252a32 0% 50%) 0 0/28px 28px}
+main:active{cursor:grabbing}
+img{position:absolute;pointer-events:none;user-select:none}
+footer{justify-content:center;color:#b6bfcd;font-size:12px}
+</style>
+<header><strong>{TITLE}</strong>
+<button id="grid" aria-pressed="true">Grid</button>
+<button id="minus" aria-label="Zoom out">−</button><output></output>
+<button id="plus" aria-label="Zoom in">+</button><button id="fit">Fit</button></header>
+<main class="grid"><img alt="Minimap" src="data:image/svg+xml;base64,{SVG_DATA}"></main>
+<footer>Scroll to zoom · Drag to pan · Double-click to fit</footer>
+<script>
+const view=document.querySelector('main'), img=view.querySelector('img');
+let z=1,x=0,y=0,drag=null;
+function draw(){
+ const size=.94*Math.min(view.clientWidth,view.clientHeight)*z;
+ img.style.width=img.style.height=size+'px';
+ img.style.left=((view.clientWidth-size)/2+x)+'px';
+ img.style.top=((view.clientHeight-size)/2+y)+'px';
+ document.querySelector('output').value=Math.round(z*100)+'%';
+}
+function zoom(factor,a=0,b=0){
+ const next=Math.max(.25,Math.min(32,z*factor));
+ x=a+(x-a)*next/z;y=b+(y-b)*next/z;z=next;draw();
+}
+view.onwheel=e=>{e.preventDefault();zoom(e.deltaY<0?1.2:1/1.2,e.offsetX-view.clientWidth/2,e.offsetY-view.clientHeight/2)};
+view.onpointerdown=e=>{view.setPointerCapture(e.pointerId);drag=[e.clientX-x,e.clientY-y]};
+view.onpointermove=e=>{if(drag){x=e.clientX-drag[0];y=e.clientY-drag[1];draw()}};
+view.onlostpointercapture=()=>drag=null;
+document.querySelector('#plus').onclick=()=>zoom(1.25);
+document.querySelector('#minus').onclick=()=>zoom(.8);
+document.querySelector('#grid').onclick=e=>e.target.setAttribute('aria-pressed',view.classList.toggle('grid'));
+document.querySelector('#fit').onclick=view.ondblclick=()=>{z=1;x=y=0;draw()};
+window.onresize=draw;draw();
+</script></html>

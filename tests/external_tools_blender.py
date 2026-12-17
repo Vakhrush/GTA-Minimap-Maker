@@ -12,7 +12,6 @@ spec = importlib.util.spec_from_file_location('external_test', root / '__init__.
 addon = importlib.util.module_from_spec(spec)
 sys.modules[spec.name] = addon
 spec.loader.exec_module(addon)
-op = addon.operator
 python = str(Path(sys.prefix) / 'bin' / 'python.exe')
 run = addon.external_tools.run_external
 
@@ -37,20 +36,20 @@ with tempfile.TemporaryDirectory(dir=root / 'tests') as folder:
     expect_error('Could not run Potrace', run, [str(missing)], label='Potrace', timeout=1)
     result = run([python, '-I', '-c', 'import sys;print("test");sys.exit(17)'], label='test', timeout=10)
     assert result.returncode == 17 and result.stdout.strip() == b'test'
-    with patch.object(op, 'external_steps', fake_steps):
-        expect_error('Potrace exited with code 17', op.run_potrace, work / 'a.pbm', work / 'a.svg')
+    with patch.object(addon.svg_builder, 'external_steps', fake_steps), patch.object(addon.gfx_builder, 'external_steps', fake_steps):
+        expect_error('Potrace exited with code 17', addon.svg_builder.run_potrace, work / 'a.pbm', work / 'a.svg')
     result.returncode = 0
     result.stderr = b'java.lang.RuntimeException: simulated XML failure'
-    with patch.object(op, 'external_steps', fake_steps):
-        expect_error('simulated XML failure', op.run_ffdec, missing, '-xml2swf')
-        expect_error('did not write an SVG', op.run_potrace, work / 'a.pbm', work / 'a.svg')
+    with patch.object(addon.svg_builder, 'external_steps', fake_steps), patch.object(addon.gfx_builder, 'external_steps', fake_steps):
+        expect_error('simulated XML failure', addon.gfx_builder.run_ffdec, missing, '-xml2swf')
+        expect_error('did not write an SVG', addon.svg_builder.run_potrace, work / 'a.pbm', work / 'a.svg')
 
     def stalled_trace(command, *, timeout, label):
         assert timeout == 120 and label == 'Potrace'
         return (yield from addon.external_tools.external_steps([python, '-I', '-c', 'import time; time.sleep(10)'], label=label, timeout=0.3))
 
-    with patch.object(op, 'external_steps', stalled_trace):
-        expect_error('Potrace timed out', op.run_potrace, work / 'a.pbm', work / 'a.svg')
+    with patch.object(addon.svg_builder, 'external_steps', stalled_trace):
+        expect_error('Potrace timed out', addon.svg_builder.run_potrace, work / 'a.pbm', work / 'a.svg')
 
     # Each helper opens a file without delete sharing. Renames after timeout
     # prove the child released its handle, even if the launcher returned first.
@@ -68,8 +67,8 @@ with tempfile.TemporaryDirectory(dir=root / 'tests') as folder:
                        label=label, timeout=2))
 
         start = monotonic()
-        with patch.object(op, 'external_steps', stalled_ffdec):
-            expect_error(f'FFDec ({stage}) timed out', op.run_ffdec, missing, stage)
+        with patch.object(addon.gfx_builder, 'external_steps', stalled_ffdec):
+            expect_error(f'FFDec ({stage}) timed out', addon.gfx_builder.run_ffdec, missing, stage)
         assert marker.read_bytes() == b'ready'
         for attempt in range(20):
             try:

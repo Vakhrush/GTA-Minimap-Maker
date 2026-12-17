@@ -1,0 +1,323 @@
+<?xml version="1.0" encoding="UTF-8"?><!--
+WARNING: The structure of this XML is not final.
+In later versions of FFDec it can be changed.
+Make sure you use compatible reader/writer based on _xmlExportMajor/_xmlExportMinor keys.
+--><swf _xmlExportMajor="2" _xmlExportMinor="2" _generator="JPEXS Free Flash Decompiler v.26.2.1" type="SWF" charset="UTF-8" compression="NONE" encrypted="false" frameCount="20" frameRate="30.0" gfx="true" hasEndTag="true" version="8">
+<displayRect type="RECT" Xmax="6000" Xmin="0" Ymax="6000" Ymin="0" nbits="14"/>
+<tags>
+<item type="ExporterInfo" bitmapFormat="14" flags="2" forceWriteAsLong="false" prefix="" swfName="INTEXAMPLE" version="879">
+<codeOffsets>
+<item>4616</item>
+<item>4790</item>
+<item>5512</item>
+</codeOffsets>
+</item>
+<item type="FileAttributesTag" actionScript3="false" forceWriteAsLong="false" hasMetadata="true" noCrossDomainCache="false" reservedA="false" reservedB="0" swfRelativeUrls="false" useDirectBlit="false" useGPU="false" useNetwork="false"/>
+<item type="MetadataTag" forceWriteAsLong="true" xmlMetadata="&lt;rdf:RDF xmlns:rdf=&quot;http://www.w3.org/1999/02/22-rdf-syntax-ns#&quot;&gt;\r\n    &lt;rdf:Description xmlns:xmp=&quot;http://ns.adobe.com/xap/1.0/&quot; rdf:about=&quot;&quot;&gt;\r\n        &lt;xmp:CreatorTool&gt;https://github.com/Vakhrush/GTA-Minimap-Maker/&lt;/xmp:CreatorTool&gt;\r\n        &lt;xmp:CreateDate&gt;2011-10-12T11:30:12+01:00&lt;/xmp:CreateDate&gt;\r\n        &lt;xmp:MetadataDate&gt;2014-10-29T17:03:43Z&lt;/xmp:MetadataDate&gt;\r\n        &lt;xmp:ModifyDate&gt;2014-10-29T17:03:43Z&lt;/xmp:ModifyDate&gt;\r\n    &lt;/rdf:Description&gt;\r\n    &lt;rdf:Description xmlns:dc=&quot;http://purl.org/dc/elements/1.1/&quot; rdf:about=&quot;&quot;&gt;\r\n        &lt;dc:format&gt;application/x-shockwave-flash&lt;/dc:format&gt;\r\n        &lt;dc:publisher&gt;Bigbigdog&lt;/dc:publisher&gt;\r\n    &lt;/rdf:Description&gt;\r\n    &lt;rdf:Description xmlns:xmpMM=&quot;http://ns.adobe.com/xap/1.0/mm/&quot; xmlns:stRef=&quot;http://ns.adobe.com/xap/1.0/sType/ResourceRef#&quot; rdf:about=&quot;&quot;&gt;\r\n        &lt;xmpMM:InstanceID&gt;xmp.iid:09C1ECA3795FE4119633C6C65A4366AD&lt;/xmpMM:InstanceID&gt;\r\n        &lt;xmpMM:DocumentID&gt;xmp.did:09C1ECA3795FE4119633C6C65A4366AD&lt;/xmpMM:DocumentID&gt;\r\n        &lt;xmpMM:OriginalDocumentID&gt;xmp.did:C568B7BDBDF4E0119117F25B6DF18738&lt;/xmpMM:OriginalDocumentID&gt;\r\n        &lt;xmpMM:DerivedFrom rdf:parseType=&quot;Resource&quot;&gt;\r\n            &lt;stRef:instanceID&gt;xmp.iid:07C1ECA3795FE4119633C6C65A4366AD&lt;/stRef:instanceID&gt;\r\n            &lt;stRef:documentID&gt;xmp.did:79C3C9EC6A5FE4119633C6C65A4366AD&lt;/stRef:documentID&gt;\r\n            &lt;stRef:originalDocumentID&gt;xmp.did:C568B7BDBDF4E0119117F25B6DF18738&lt;/stRef:originalDocumentID&gt;\r\n        &lt;/xmpMM:DerivedFrom&gt;\r\n    &lt;/rdf:Description&gt; &lt;/rdf:RDF&gt;\r\n"/>
+<item type="SetBackgroundColorTag" forceWriteAsLong="false">
+<backgroundColor type="RGB" blue="255" green="255" red="255"/>
+</item>
+<item type="DefineShape2Tag" forceWriteAsLong="true" shapeId="1">
+<shapeBounds type="RECT" Xmax="20480" Xmin="0" Ymax="20480" Ymin="0" nbits="16"/>
+<shapes type="SHAPEWITHSTYLE" numFillBits="0" numLineBits="0">
+<fillStyles type="FILLSTYLEARRAY">
+<fillStyles/>
+</fillStyles>
+<lineStyles type="LINESTYLEARRAY">
+<lineStyles/>
+</lineStyles>
+<shapeRecords>
+<item type="StyleChangeRecord" fillStyle0="0" fillStyle1="0" lineStyle="0" numFillBits="1" numLineBits="0" stateFillStyle0="true" stateFillStyle1="true" stateLineStyle="true" stateMoveTo="false" stateNewStyles="true">
+<fillStyles type="FILLSTYLEARRAY">
+<fillStyles>
+<item type="FILLSTYLE" fillStyleType="0">
+<color type="RGB" blue="64" green="64" red="64"/>
+</item>
+</fillStyles>
+</fillStyles>
+<lineStyles type="LINESTYLEARRAY">
+<lineStyles/>
+</lineStyles>
+</item>
+<item type="StyleChangeRecord" fillStyle1="1" moveBits="15" moveDeltaX="0" moveDeltaY="10240" stateFillStyle0="false" stateFillStyle1="true" stateLineStyle="false" stateMoveTo="true" stateNewStyles="false"/>
+<item type="StraightEdgeRecord" deltaY="10240" generalLineFlag="false" numBits="13" vertLineFlag="true"/>
+<item type="StraightEdgeRecord" deltaX="10240" generalLineFlag="false" numBits="13" vertLineFlag="false"/>
+<item type="StraightEdgeRecord" deltaX="10240" generalLineFlag="false" numBits="13" vertLineFlag="false"/>
+<item type="StraightEdgeRecord" deltaY="-10240" generalLineFlag="false" numBits="13" vertLineFlag="true"/>
+<item type="StraightEdgeRecord" deltaY="-10240" generalLineFlag="false" numBits="13" vertLineFlag="true"/>
+<item type="StraightEdgeRecord" deltaX="-10240" generalLineFlag="false" numBits="13" vertLineFlag="false"/>
+<item type="StraightEdgeRecord" deltaX="-10240" generalLineFlag="false" numBits="13" vertLineFlag="false"/>
+<item type="StraightEdgeRecord" deltaY="10240" generalLineFlag="false" numBits="13" vertLineFlag="true"/>
+<item type="StraightEdgeRecord" deltaY="0" generalLineFlag="false" numBits="0" vertLineFlag="true"/>
+<item type="EndShapeRecord" endOfShape="0"/>
+</shapeRecords>
+</shapes>
+</item>
+<item type="DefineSpriteTag" forceWriteAsLong="true" frameCount="1" hasEndTag="true" spriteId="2">
+<subTags>
+<item type="PlaceObject2Tag" characterId="1" depth="16" forceWriteAsLong="false" placeFlagHasCharacter="true" placeFlagHasClipActions="false" placeFlagHasClipDepth="false" placeFlagHasColorTransform="false" placeFlagHasMatrix="true" placeFlagHasName="false" placeFlagHasRatio="false" placeFlagMove="false">
+<matrix type="MATRIX" hasRotate="true" hasScale="true" nRotateBits="0" nScaleBits="15" nTranslateBits="0" rotateSkew0="0.0" rotateSkew1="0.0" scaleX="0.1400299" scaleY="0.1400299" translateX="0" translateY="0"/>
+</item>
+<item type="ShowFrameTag" forceWriteAsLong="false"/>
+</subTags>
+</item>
+<item type="DefineShape2Tag" forceWriteAsLong="true" shapeId="3">
+<shapeBounds type="RECT" Xmax="20480" Xmin="0" Ymax="20480" Ymin="0" nbits="16"/>
+<shapes type="SHAPEWITHSTYLE" numFillBits="0" numLineBits="0">
+<fillStyles type="FILLSTYLEARRAY">
+<fillStyles/>
+</fillStyles>
+<lineStyles type="LINESTYLEARRAY">
+<lineStyles/>
+</lineStyles>
+<shapeRecords>
+<item type="StyleChangeRecord" fillStyle0="0" fillStyle1="0" lineStyle="0" numFillBits="1" numLineBits="0" stateFillStyle0="true" stateFillStyle1="true" stateLineStyle="true" stateMoveTo="false" stateNewStyles="true">
+<fillStyles type="FILLSTYLEARRAY">
+<fillStyles>
+<item type="FILLSTYLE" fillStyleType="0">
+<color type="RGB" blue="64" green="64" red="64"/>
+</item>
+</fillStyles>
+</fillStyles>
+<lineStyles type="LINESTYLEARRAY">
+<lineStyles/>
+</lineStyles>
+</item>
+<item type="StyleChangeRecord" fillStyle1="1" moveBits="15" moveDeltaX="0" moveDeltaY="10240" stateFillStyle0="false" stateFillStyle1="true" stateLineStyle="false" stateMoveTo="true" stateNewStyles="false"/>
+<item type="StraightEdgeRecord" deltaY="10240" generalLineFlag="false" numBits="13" vertLineFlag="true"/>
+<item type="StraightEdgeRecord" deltaX="10240" generalLineFlag="false" numBits="13" vertLineFlag="false"/>
+<item type="StraightEdgeRecord" deltaX="10240" generalLineFlag="false" numBits="13" vertLineFlag="false"/>
+<item type="StraightEdgeRecord" deltaY="-10240" generalLineFlag="false" numBits="13" vertLineFlag="true"/>
+<item type="StraightEdgeRecord" deltaY="-10240" generalLineFlag="false" numBits="13" vertLineFlag="true"/>
+<item type="StraightEdgeRecord" deltaX="-10240" generalLineFlag="false" numBits="13" vertLineFlag="false"/>
+<item type="StraightEdgeRecord" deltaX="-10240" generalLineFlag="false" numBits="13" vertLineFlag="false"/>
+<item type="StraightEdgeRecord" deltaY="10240" generalLineFlag="false" numBits="13" vertLineFlag="true"/>
+<item type="StraightEdgeRecord" deltaY="0" generalLineFlag="false" numBits="0" vertLineFlag="true"/>
+<item type="EndShapeRecord" endOfShape="0"/>
+</shapeRecords>
+</shapes>
+</item>
+<item type="DefineSpriteTag" forceWriteAsLong="true" frameCount="1" hasEndTag="true" spriteId="4">
+<subTags>
+<item type="PlaceObject2Tag" characterId="3" depth="46" forceWriteAsLong="false" placeFlagHasCharacter="true" placeFlagHasClipActions="false" placeFlagHasClipDepth="false" placeFlagHasColorTransform="false" placeFlagHasMatrix="true" placeFlagHasName="false" placeFlagHasRatio="false" placeFlagMove="false">
+<matrix type="MATRIX" hasRotate="true" hasScale="true" nRotateBits="0" nScaleBits="15" nTranslateBits="0" rotateSkew0="0.0" rotateSkew1="0.0" scaleX="0.1400299" scaleY="0.1400299" translateX="0" translateY="0"/>
+</item>
+<item type="ShowFrameTag" forceWriteAsLong="false"/>
+</subTags>
+</item>
+<item type="DefineShape2Tag" forceWriteAsLong="true" shapeId="5">
+<shapeBounds type="RECT" Xmax="20480" Xmin="0" Ymax="20480" Ymin="0" nbits="16"/>
+<shapes type="SHAPEWITHSTYLE" numFillBits="0" numLineBits="0">
+<fillStyles type="FILLSTYLEARRAY">
+<fillStyles/>
+</fillStyles>
+<lineStyles type="LINESTYLEARRAY">
+<lineStyles/>
+</lineStyles>
+<shapeRecords>
+<item type="StyleChangeRecord" fillStyle0="0" fillStyle1="0" lineStyle="0" numFillBits="1" numLineBits="0" stateFillStyle0="true" stateFillStyle1="true" stateLineStyle="true" stateMoveTo="false" stateNewStyles="true">
+<fillStyles type="FILLSTYLEARRAY">
+<fillStyles>
+<item type="FILLSTYLE" fillStyleType="0">
+<color type="RGB" blue="64" green="64" red="64"/>
+</item>
+</fillStyles>
+</fillStyles>
+<lineStyles type="LINESTYLEARRAY">
+<lineStyles/>
+</lineStyles>
+</item>
+<item type="StyleChangeRecord" fillStyle1="1" moveBits="15" moveDeltaX="0" moveDeltaY="10240" stateFillStyle0="false" stateFillStyle1="true" stateLineStyle="false" stateMoveTo="true" stateNewStyles="false"/>
+<item type="StraightEdgeRecord" deltaY="10240" generalLineFlag="false" numBits="13" vertLineFlag="true"/>
+<item type="StraightEdgeRecord" deltaX="10240" generalLineFlag="false" numBits="13" vertLineFlag="false"/>
+<item type="StraightEdgeRecord" deltaX="10240" generalLineFlag="false" numBits="13" vertLineFlag="false"/>
+<item type="StraightEdgeRecord" deltaY="-10240" generalLineFlag="false" numBits="13" vertLineFlag="true"/>
+<item type="StraightEdgeRecord" deltaY="-10240" generalLineFlag="false" numBits="13" vertLineFlag="true"/>
+<item type="StraightEdgeRecord" deltaX="-10240" generalLineFlag="false" numBits="13" vertLineFlag="false"/>
+<item type="StraightEdgeRecord" deltaX="-10240" generalLineFlag="false" numBits="13" vertLineFlag="false"/>
+<item type="StraightEdgeRecord" deltaY="10240" generalLineFlag="false" numBits="13" vertLineFlag="true"/>
+<item type="StraightEdgeRecord" deltaY="0" generalLineFlag="false" numBits="0" vertLineFlag="true"/>
+<item type="EndShapeRecord" endOfShape="0"/>
+</shapeRecords>
+</shapes>
+</item>
+<item type="DefineSpriteTag" forceWriteAsLong="true" frameCount="1" hasEndTag="true" spriteId="6">
+<subTags>
+<item type="PlaceObject2Tag" characterId="5" depth="2" forceWriteAsLong="false" placeFlagHasCharacter="true" placeFlagHasClipActions="false" placeFlagHasClipDepth="false" placeFlagHasColorTransform="false" placeFlagHasMatrix="true" placeFlagHasName="false" placeFlagHasRatio="false" placeFlagMove="false">
+<matrix type="MATRIX" hasRotate="true" hasScale="true" nRotateBits="0" nScaleBits="15" nTranslateBits="0" rotateSkew0="0.0" rotateSkew1="0.0" scaleX="0.1400299" scaleY="0.1400299" translateX="0" translateY="0"/>
+</item>
+<item type="ShowFrameTag" forceWriteAsLong="false"/>
+</subTags>
+</item>
+<item type="DefineShape2Tag" forceWriteAsLong="true" shapeId="7">
+<shapeBounds type="RECT" Xmax="20480" Xmin="0" Ymax="20480" Ymin="0" nbits="16"/>
+<shapes type="SHAPEWITHSTYLE" numFillBits="0" numLineBits="0">
+<fillStyles type="FILLSTYLEARRAY">
+<fillStyles/>
+</fillStyles>
+<lineStyles type="LINESTYLEARRAY">
+<lineStyles/>
+</lineStyles>
+<shapeRecords>
+<item type="StyleChangeRecord" fillStyle0="0" fillStyle1="0" lineStyle="0" numFillBits="1" numLineBits="0" stateFillStyle0="true" stateFillStyle1="true" stateLineStyle="true" stateMoveTo="false" stateNewStyles="true">
+<fillStyles type="FILLSTYLEARRAY">
+<fillStyles>
+<item type="FILLSTYLE" fillStyleType="0">
+<color type="RGB" blue="64" green="64" red="64"/>
+</item>
+</fillStyles>
+</fillStyles>
+<lineStyles type="LINESTYLEARRAY">
+<lineStyles/>
+</lineStyles>
+</item>
+<item type="StyleChangeRecord" fillStyle1="1" moveBits="15" moveDeltaX="0" moveDeltaY="10240" stateFillStyle0="false" stateFillStyle1="true" stateLineStyle="false" stateMoveTo="true" stateNewStyles="false"/>
+<item type="StraightEdgeRecord" deltaY="10240" generalLineFlag="false" numBits="13" vertLineFlag="true"/>
+<item type="StraightEdgeRecord" deltaX="10240" generalLineFlag="false" numBits="13" vertLineFlag="false"/>
+<item type="StraightEdgeRecord" deltaX="10240" generalLineFlag="false" numBits="13" vertLineFlag="false"/>
+<item type="StraightEdgeRecord" deltaY="-10240" generalLineFlag="false" numBits="13" vertLineFlag="true"/>
+<item type="StraightEdgeRecord" deltaY="-10240" generalLineFlag="false" numBits="13" vertLineFlag="true"/>
+<item type="StraightEdgeRecord" deltaX="-10240" generalLineFlag="false" numBits="13" vertLineFlag="false"/>
+<item type="StraightEdgeRecord" deltaX="-10240" generalLineFlag="false" numBits="13" vertLineFlag="false"/>
+<item type="StraightEdgeRecord" deltaY="10240" generalLineFlag="false" numBits="13" vertLineFlag="true"/>
+<item type="StraightEdgeRecord" deltaY="0" generalLineFlag="false" numBits="0" vertLineFlag="true"/>
+<item type="EndShapeRecord" endOfShape="0"/>
+</shapeRecords>
+</shapes>
+</item>
+<item type="DefineSpriteTag" forceWriteAsLong="true" frameCount="1" hasEndTag="true" spriteId="8">
+<subTags>
+<item type="PlaceObject2Tag" characterId="7" depth="2" forceWriteAsLong="false" placeFlagHasCharacter="true" placeFlagHasClipActions="false" placeFlagHasClipDepth="false" placeFlagHasColorTransform="false" placeFlagHasMatrix="true" placeFlagHasName="false" placeFlagHasRatio="false" placeFlagMove="false">
+<matrix type="MATRIX" hasRotate="true" hasScale="true" nRotateBits="0" nScaleBits="15" nTranslateBits="0" rotateSkew0="0.0" rotateSkew1="0.0" scaleX="0.1400299" scaleY="0.1400299" translateX="0" translateY="0"/>
+</item>
+<item type="ShowFrameTag" forceWriteAsLong="false"/>
+</subTags>
+</item>
+<item type="DefineShape2Tag" forceWriteAsLong="true" shapeId="9">
+<shapeBounds type="RECT" Xmax="20480" Xmin="0" Ymax="20480" Ymin="0" nbits="16"/>
+<shapes type="SHAPEWITHSTYLE" numFillBits="0" numLineBits="0">
+<fillStyles type="FILLSTYLEARRAY">
+<fillStyles/>
+</fillStyles>
+<lineStyles type="LINESTYLEARRAY">
+<lineStyles/>
+</lineStyles>
+<shapeRecords>
+<item type="StyleChangeRecord" fillStyle0="0" fillStyle1="0" lineStyle="0" numFillBits="1" numLineBits="0" stateFillStyle0="true" stateFillStyle1="true" stateLineStyle="true" stateMoveTo="false" stateNewStyles="true">
+<fillStyles type="FILLSTYLEARRAY">
+<fillStyles>
+<item type="FILLSTYLE" fillStyleType="0">
+<color type="RGB" blue="64" green="64" red="64"/>
+</item>
+</fillStyles>
+</fillStyles>
+<lineStyles type="LINESTYLEARRAY">
+<lineStyles/>
+</lineStyles>
+</item>
+<item type="StyleChangeRecord" fillStyle1="1" moveBits="15" moveDeltaX="0" moveDeltaY="10240" stateFillStyle0="false" stateFillStyle1="true" stateLineStyle="false" stateMoveTo="true" stateNewStyles="false"/>
+<item type="StraightEdgeRecord" deltaY="10240" generalLineFlag="false" numBits="13" vertLineFlag="true"/>
+<item type="StraightEdgeRecord" deltaX="10240" generalLineFlag="false" numBits="13" vertLineFlag="false"/>
+<item type="StraightEdgeRecord" deltaX="10240" generalLineFlag="false" numBits="13" vertLineFlag="false"/>
+<item type="StraightEdgeRecord" deltaY="-10240" generalLineFlag="false" numBits="13" vertLineFlag="true"/>
+<item type="StraightEdgeRecord" deltaY="-10240" generalLineFlag="false" numBits="13" vertLineFlag="true"/>
+<item type="StraightEdgeRecord" deltaX="-10240" generalLineFlag="false" numBits="13" vertLineFlag="false"/>
+<item type="StraightEdgeRecord" deltaX="-10240" generalLineFlag="false" numBits="13" vertLineFlag="false"/>
+<item type="StraightEdgeRecord" deltaY="10240" generalLineFlag="false" numBits="13" vertLineFlag="true"/>
+<item type="StraightEdgeRecord" deltaY="0" generalLineFlag="false" numBits="0" vertLineFlag="true"/>
+<item type="EndShapeRecord" endOfShape="0"/>
+</shapeRecords>
+</shapes>
+</item>
+<item type="DefineSpriteTag" forceWriteAsLong="true" frameCount="1" hasEndTag="true" spriteId="10">
+<subTags>
+<item type="PlaceObject2Tag" characterId="9" depth="9" forceWriteAsLong="false" placeFlagHasCharacter="true" placeFlagHasClipActions="false" placeFlagHasClipDepth="false" placeFlagHasColorTransform="false" placeFlagHasMatrix="true" placeFlagHasName="false" placeFlagHasRatio="false" placeFlagMove="false">
+<matrix type="MATRIX" hasRotate="true" hasScale="true" nRotateBits="0" nScaleBits="15" nTranslateBits="0" rotateSkew0="0.0" rotateSkew1="0.0" scaleX="0.1400299" scaleY="0.1400299" translateX="0" translateY="0"/>
+</item>
+<item type="ShowFrameTag" forceWriteAsLong="false"/>
+</subTags>
+</item>
+<item type="DefineSpriteTag" forceWriteAsLong="true" frameCount="1" hasEndTag="true" spriteId="11">
+<subTags>
+<item type="PlaceObject2Tag" characterId="2" depth="1" forceWriteAsLong="true" name="level_u1" placeFlagHasCharacter="true" placeFlagHasClipActions="false" placeFlagHasClipDepth="false" placeFlagHasColorTransform="true" placeFlagHasMatrix="true" placeFlagHasName="true" placeFlagHasRatio="false" placeFlagMove="false">
+<matrix type="MATRIX" hasRotate="false" hasScale="false" nRotateBits="0" nScaleBits="0" nTranslateBits="0" translateX="0" translateY="0"/>
+<colorTransform type="CXFORMWITHALPHA" alphaMultTerm="0" blueMultTerm="256" greenMultTerm="256" hasAddTerms="false" hasMultTerms="true" nbits="10" redMultTerm="256"/>
+</item>
+<item type="PlaceObject2Tag" characterId="4" depth="18" forceWriteAsLong="true" name="level_0" placeFlagHasCharacter="true" placeFlagHasClipActions="false" placeFlagHasClipDepth="false" placeFlagHasColorTransform="true" placeFlagHasMatrix="true" placeFlagHasName="true" placeFlagHasRatio="false" placeFlagMove="false">
+<matrix type="MATRIX" hasRotate="false" hasScale="false" nRotateBits="0" nScaleBits="0" nTranslateBits="0" translateX="0" translateY="0"/>
+<colorTransform type="CXFORMWITHALPHA" alphaMultTerm="0" blueMultTerm="256" greenMultTerm="256" hasAddTerms="false" hasMultTerms="true" nbits="10" redMultTerm="256"/>
+</item>
+<item type="PlaceObject2Tag" characterId="6" depth="65" forceWriteAsLong="true" name="level_1" placeFlagHasCharacter="true" placeFlagHasClipActions="false" placeFlagHasClipDepth="false" placeFlagHasColorTransform="true" placeFlagHasMatrix="true" placeFlagHasName="true" placeFlagHasRatio="false" placeFlagMove="false">
+<matrix type="MATRIX" hasRotate="false" hasScale="false" nRotateBits="0" nScaleBits="0" nTranslateBits="0" translateX="0" translateY="0"/>
+<colorTransform type="CXFORMWITHALPHA" alphaMultTerm="0" blueMultTerm="256" greenMultTerm="256" hasAddTerms="false" hasMultTerms="true" nbits="10" redMultTerm="256"/>
+</item>
+<item type="PlaceObject2Tag" characterId="8" depth="68" forceWriteAsLong="true" name="level_2" placeFlagHasCharacter="true" placeFlagHasClipActions="false" placeFlagHasClipDepth="false" placeFlagHasColorTransform="true" placeFlagHasMatrix="true" placeFlagHasName="true" placeFlagHasRatio="false" placeFlagMove="false">
+<matrix type="MATRIX" hasRotate="false" hasScale="false" nRotateBits="0" nScaleBits="0" nTranslateBits="0" translateX="0" translateY="0"/>
+<colorTransform type="CXFORMWITHALPHA" alphaMultTerm="0" blueMultTerm="256" greenMultTerm="256" hasAddTerms="false" hasMultTerms="true" nbits="10" redMultTerm="256"/>
+</item>
+<item type="PlaceObject2Tag" characterId="10" depth="71" forceWriteAsLong="true" name="level_3" placeFlagHasCharacter="true" placeFlagHasClipActions="false" placeFlagHasClipDepth="false" placeFlagHasColorTransform="true" placeFlagHasMatrix="true" placeFlagHasName="true" placeFlagHasRatio="false" placeFlagMove="false">
+<matrix type="MATRIX" hasRotate="false" hasScale="false" nRotateBits="0" nScaleBits="0" nTranslateBits="0" translateX="0" translateY="0"/>
+<colorTransform type="CXFORMWITHALPHA" alphaMultTerm="0" blueMultTerm="256" greenMultTerm="256" hasAddTerms="false" hasMultTerms="true" nbits="10" redMultTerm="256"/>
+</item>
+<item type="ShowFrameTag" forceWriteAsLong="false"/>
+</subTags>
+</item>
+<item type="ExportAssetsTag" forceWriteAsLong="true">
+<tags>
+<item>11</item>
+</tags>
+<names>
+<item>col_name</item>
+</names>
+</item>
+<item type="DoActionTag" actionBytes="9610000054494d454c494e45000074686973001c960a00070100000000636f6d001c960f0000726f636b7374617267616d6573004e9606000067746176004e960900006d696e696d6170004e960b0000494e544552494f525300533c0700" forceWriteAsLong="true"/>
+<item type="DefineSpriteTag" forceWriteAsLong="true" frameCount="0" hasEndTag="true" spriteId="12">
+<subTags/>
+</item>
+<item type="ExportAssetsTag" forceWriteAsLong="true">
+<tags>
+<item>12</item>
+</tags>
+<names>
+<item>__Packages.com.rockstargames.gtav.minimap.INTERIORS</item>
+</names>
+</item>
+<item type="DoInitActionTag" actionBytes="888e000f005f676c6f62616c00636f6d004f626a65637400726f636b7374617267616d65730067746176006d696e696d617000494e544552494f52530075690067616d650047616d65496e74657266616365004d494e494d41505f5459504500494e544552494f525f49535f4c4f414445440063616c6c0070726f746f7479706500415353657450726f70466c6167730096020008001c96020008014e12129d0200180096020008001c960d0008010600000000000000000802404f1796020008001c96020008014e96020008034e12129d02001e0096020008001c96020008014e960d0008030600000000000000000802404f1796020008001c96020008014e96020008034e96020008044e12129d0200240096020008001c96020008014e96020008034e960d0008040600000000000000000802404f1796020008001c96020008014e96020008034e96020008044e96020008054e12129d02002a0096020008001c96020008014e96020008034e96020008044e960d0008050600000000000000000802404f1796020008001c96020008014e96020008034e96020008044e96020008054e96020008064e12129d0200cb0096020008011c96020008034e96020008044e96020008054e96020008068e1200000100022a000154494d454c494e45005200960400040108011c96020008034e96020008074e96020008084e96020008094e960200080a4e960900080b070300000008011c96020008034e96020008074e96020008084e96020008094e960200080c5217870100014f9604000401080d4e870100021796080007010000000208011c96020008034e96020008044e96020008054e96020008064e960200080d4e9607000703000000080e3d1700" forceWriteAsLong="true" spriteId="12"/>
+<item type="DefineSpriteTag" forceWriteAsLong="true" frameCount="0" hasEndTag="true" spriteId="13">
+<subTags/>
+</item>
+<item type="ExportAssetsTag" forceWriteAsLong="true">
+<tags>
+<item>13</item>
+</tags>
+<names>
+<item>__Packages.com.rockstargames.ui.game.GameInterface</item>
+</names>
+</item>
+<item type="DoInitActionTag" actionBytes="88d50016005f676c6f62616c00636f6d004f626a65637400726f636b7374617267616d65730075690067616d650047616d65496e746572666163650070726f746f747970650063616c6c00666c6173680065787465726e616c0045787465726e616c496e74657266616365006170706c790047454e455249435f54595045005343524950545f54595045004855445f54595045004d494e494d41505f54595045005745425f54595045004355545343454e455f545950450050415553455f545950450053544f524500415353657450726f70466c6167730096020008001c96020008014e12129d0200180096020008001c960d0008010600000000000000000802404f1796020008001c96020008014e96020008034e12129d02001e0096020008001c96020008014e960d0008030600000000000000000802404f1796020008001c96020008014e96020008034e96020008044e12129d0200240096020008001c96020008014e96020008034e960d0008040600000000000000000802404f1796020008001c96020008014e96020008034e96020008044e96020008054e12129d02002a0096020008001c96020008014e96020008034e96020008044e960d0008050600000000000000000802404f1796020008001c96020008014e96020008034e96020008044e96020008054e96020008064e12129d0200120196020008011c96020008034e96020008044e96020008054e96020008069b05000000000000870100014f960400040108074e8701000217960400040108088e08000000000226002700960a00040102070200000008091c960200080a4e960200080b4e96020008084e960200080c52174f960d000401080d0600000000000000004f9609000401080e07010000004f9609000401080f07020000004f9609000401081007030000004f9609000401081107040000004f9609000401081207050000004f9609000401081307060000004f9609000401081407070000004f96080007010000000208011c96020008034e96020008044e96020008054e96020008064e96020008074e960700070300000008153d1700" forceWriteAsLong="true" spriteId="13"/>
+<item type="ShowFrameTag" forceWriteAsLong="false"/>
+<item type="FrameLabelTag" forceWriteAsLong="true" name="INTEXAMPLE" namedAnchor="false"/>
+<item type="PlaceObject2Tag" characterId="11" depth="1" forceWriteAsLong="true" name="interior" placeFlagHasCharacter="true" placeFlagHasClipActions="false" placeFlagHasClipDepth="false" placeFlagHasColorTransform="false" placeFlagHasMatrix="true" placeFlagHasName="true" placeFlagHasRatio="true" placeFlagMove="false" ratio="1">
+<matrix type="MATRIX" hasRotate="false" hasScale="true" nRotateBits="0" nScaleBits="14" nTranslateBits="0" scaleX="0.099990845" scaleY="0.099990845" translateX="0" translateY="0"/>
+</item>
+<item type="ShowFrameTag" forceWriteAsLong="false"/>
+<item type="ShowFrameTag" forceWriteAsLong="false"/>
+<item type="ShowFrameTag" forceWriteAsLong="false"/>
+<item type="ShowFrameTag" forceWriteAsLong="false"/>
+<item type="ShowFrameTag" forceWriteAsLong="false"/>
+<item type="ShowFrameTag" forceWriteAsLong="false"/>
+<item type="ShowFrameTag" forceWriteAsLong="false"/>
+<item type="ShowFrameTag" forceWriteAsLong="false"/>
+<item type="ShowFrameTag" forceWriteAsLong="false"/>
+<item type="ShowFrameTag" forceWriteAsLong="false"/>
+<item type="ShowFrameTag" forceWriteAsLong="false"/>
+<item type="ShowFrameTag" forceWriteAsLong="false"/>
+<item type="ShowFrameTag" forceWriteAsLong="false"/>
+<item type="ShowFrameTag" forceWriteAsLong="false"/>
+<item type="ShowFrameTag" forceWriteAsLong="false"/>
+<item type="ShowFrameTag" forceWriteAsLong="false"/>
+<item type="ShowFrameTag" forceWriteAsLong="false"/>
+<item type="ShowFrameTag" forceWriteAsLong="false"/>
+<item type="ShowFrameTag" forceWriteAsLong="false"/>
+</tags>
+</swf>

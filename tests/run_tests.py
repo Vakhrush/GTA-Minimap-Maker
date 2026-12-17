@@ -12,7 +12,7 @@ HERE = Path(__file__).resolve().parent
 # -> settings chain via runpy in one shared Sollumz scene.
 SUITES = {
     'floor_cameras_blender': ['FLOOR_CAMERAS'],
-    'export_state_blender': ['EXPORT_STATE_TESTS'],
+    'export_state_blender': ['EXPORT_STATE_TESTS', 'PALETTE_SELECTION'],
     'external_tools_blender': ['EXTERNAL_TOOLS'],
     'raster_mask_blender': ['RASTER_MASK_TESTS'],
     'contracts_blender': ['FLOOR_IDS', 'ROLLBACK', 'GFX_VALIDATION', 'GFX_OFFSETS',
@@ -44,7 +44,8 @@ def main():
         parser.error('Set --ffdec to the FFDec installation directory')
     suites = dict(SUITES)
     if args.benchmark:
-        suites['modal_blender'] = ['MODAL_EXPORT_PASSED']
+        suites['modal_blender'] = ['MODAL_EXPORT_PASSED', 'PAINT_DEPTH_PASSED', 'SHELL_OCCLUSION_PASSED',
+                                    'PREVIEW_PASSED', 'HEAVY_WARNING_PASSED', 'TEMPLATE_PASSED']
         suites['minimap_performance_blender'] = [
             'BENCHMARK_RESULT', 'TWO_MLO_IMPORTS_PASSED', 'EMPTY_UPPER_FLOOR_PASSED']
     passed = failed = xfails = 0

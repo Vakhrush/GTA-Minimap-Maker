@@ -111,17 +111,19 @@ for color in (prefs.shell_color, prefs.entity_color, (0.7, 0.15, 0.3, 1)):
 view_layer.update()
 objects = dict(zip(('shell', 'entity', 'custom', 'walls'), [*tiles, collision]))
 baseline = export_state()
-stats = op.ExportPerformance(True)
+stats = addon.export_layers.ExportPerformance(True)
 try:
-    with op.ExportLayers(bpy.context, space, op.export_colors(prefs), stats) as layers:
+    with addon.export_layers.ExportLayers(bpy.context, space, addon.preferences.export_colors(prefs), stats) as layers:
         for layer in ('shell', 'entity', 'walls', 'custom', 'shell', 'entity'):
             previous = layers.active
             writes = stats.writes
             layers.switch(layer)
-            assert all(obj.hide_viewport == (key != layer) for key, obj in objects.items())
+            expected = {'shell', 'entity'} if layer == 'entity' else {layer}
+            assert all(obj.hide_viewport == (key not in expected) for key, obj in objects.items())
             assert disabled.hide_viewport and local.hide_get(view_layer=view_layer)
             if previous is not None:
-                assert stats.writes == writes + 2
+                prior = {'shell', 'entity'} if previous == 'entity' else {previous}
+                assert stats.writes == writes + len(prior ^ expected)
             writes = stats.writes
             layers.switch(layer)
             assert stats.writes == writes
@@ -130,12 +132,112 @@ except RuntimeError as exc:
     assert str(exc) == 'interrupted after transition'
 assert export_state() == baseline
 assert 'Layer preparation' in stats.times and 'Visibility switching' in stats.times
+# A failed ID render must not leak diagnostic colors or color management.
+before_colors = [tuple(obj.color) for obj in tiles]
+view = scene.view_settings
+view.exposure = 1.5
+view.gamma = 1.2
+space.shading.show_xray = True
+before_view = view.view_transform, view.look, view.exposure, view.gamma, scene.display.render_aa
+try:
+    with (addon.scene_state.temporary_render_settings(scene, 1024, space),
+          addon.export_layers.paint_ids(scene, space, tiles, {'entity': [tiles[1]]})):
+        assert not space.shading.show_xray and view.exposure == 0
+        raise RuntimeError('ID render failed')
+except RuntimeError as exc:
+    assert str(exc) == 'ID render failed'
+assert before_view == (view.view_transform, view.look, view.exposure, view.gamma, scene.display.render_aa)
+assert space.shading.show_xray and before_colors == [tuple(obj.color) for obj in tiles]
+space.shading.show_xray = False
+view.exposure, view.gamma = 0, 1
+
+# Close shades merge per channel. Overlay never enters the regular Shell group.
+def linear(byte):
+    return ((byte / 255 + 0.055) / 1.055)**2.4
+
+tiles[0].color = (linear(152), linear(146), linear(149), 1)
+tiles[1].color = (linear(210), 0, 0, 1)
+tiles[2].color = (linear(213), 0, 0, 1)
+def classify(tolerance):
+    return addon.export_layers.ExportLayers(bpy.context, space, addon.preferences.export_colors(prefs), stats, tolerance)
+
+layers = classify(3)
+assert layers.members['shell'] == [tiles[0]]
+assert layers.order[3:] == ['custom_1']
+assert len(classify(0).order[3:]) == 3
+# Compare bucket lookup against exhaustive sRGB matching, including ties.
+from random import Random
+rng = Random(140)
+shades = {tuple(rng.randrange(256) for _ in range(3)): [i] for i in range(160)}
+for tolerance in (0, 1, 3, 19, 64, 128, 255):
+    groups, palette = [], []
+    for rgb in sorted(shades):
+        idx = addon.export_layers.closest(rgb, enumerate(palette), tolerance)
+        if idx is None:
+            idx = len(groups)
+            palette.append(rgb)
+            groups.append([])
+        groups[idx].extend(shades[rgb])
+    assert groups == addon.export_layers.group_shades(shades, tolerance)
+
+with bpy.context.temp_override(selected_objects=[tiles[0]]):
+    prefs.custom_paint_color = prefs.shell_color
+    prefs.draw_on_top = True
+    assert bpy.ops.gtaminimap.apply_color_selected() == {'FINISHED'}
+    assert classify(3).members['overlay'] == [tiles[0]]
+    assert bpy.ops.gtaminimap.prepare_scene() == {'FINISHED'}
+    assert classify(3).members['overlay'] == [tiles[0]]
+    prefs.draw_on_top = False
+    assert bpy.ops.gtaminimap.apply_color_selected() == {'FINISHED'}
+    assert classify(3).members['shell'] == [tiles[0]]
+    assert bpy.ops.gtaminimap.exit_minimap_mode() == {'FINISHED'}
+# Match the real workflow: paint fifty helpers, change the palette and
+# verify selection and Draw On Top survive the update.
+helpers = []
+for _ in range(50):
+    helper = tiles[1].copy()
+    scene.collection.objects.link(helper)
+    helpers.append(helper)
+view_layer.update()
+area = next(a for a in bpy.context.screen.areas if a.type == 'VIEW_3D')
+window_region = next(r for r in area.regions if r.type == 'WINDOW')
+assert prefs.sync_palette
+original_shell = tuple(prefs.shell_color)
+prefs.draw_on_top = True
+with bpy.context.temp_override(selected_objects=helpers):
+    assert bpy.ops.gtaminimap.apply_color_selected() == {'FINISHED'}
+prefs.shell_color = (0.25, 0.125, 0.5, 1)
+assert all(tuple(o.color) == tuple(prefs.shell_color) and o['_gtaminimap_draw_on_top'] for o in helpers)
+assert tuple(tiles[1].color) != tuple(prefs.shell_color)
+prefs.sync_palette = False
+prefs.shell_color = original_shell
+assert all(tuple(o.color) == (0.25, 0.125, 0.5, 1) for o in helpers)
+prefs.sync_palette = True
+assert all(tuple(o.color) == original_shell for o in helpers)
+with bpy.context.temp_override(area=area, region=window_region):
+    assert bpy.ops.gtaminimap.select_top() == {'FINISHED'}
+    assert set(bpy.context.selected_objects) == set(helpers)
+    assert bpy.ops.gtaminimap.select_same() == {'FINISHED'}
+    assert set(bpy.context.selected_objects) == {*helpers, tiles[0]}
+    assert bpy.ops.gtaminimap.select_painted() == {'FINISHED'}
+    assert set(bpy.context.selected_objects) == {*helpers, tiles[0]}
+    assert bpy.ops.gtaminimap.select_unassigned() == {'FINISHED'}
+    assert set(bpy.context.selected_objects) == set(tiles[1:])
+    for i, obj in enumerate(helpers):
+        obj.color = (linear(5 * i), 0.2, 0.1, 1)
+    assert addon.export_pipeline.workload_warning(bpy.context, 'FLOOR')
+for obj in helpers:
+    bpy.data.objects.remove(obj, do_unlink=True)
+prefs.draw_on_top = False
+print('PALETTE_SELECTION_PASSED')
+# Restore this fixture's second floor after Refresh used the no-MLO fallback.
+addon.floor_cameras.prepare_floor_cameras(scene, [0, 1])
 for tile in tiles:
     bpy.data.objects.remove(tile, do_unlink=True)
 view_layer.update()
 assert export_state() == initial_state
 
-gfx_name = f'int{op.joaat(scene.mlo_name)}.gfx'
+gfx_name = f'int{addon.gfx_builder.joaat(scene.mlo_name)}.gfx'
 gfx_calls = []
 render_calls = []
 failure = None
@@ -212,8 +314,8 @@ class RenderBpy:
 prefs.background_enabled = True
 prefs.background_mode = 'FILL'
 prefs.keep_source_svg = False
-with patch.object(op, 'bpy', RenderBpy()), patch.object(op, 'potrace_steps', fake_trace), \
-        patch.object(op, 'gfx_steps', fake_gfx):
+with patch.object(addon.export_pipeline, 'bpy', RenderBpy()), patch.object(addon.svg_builder, 'potrace_steps', fake_trace), \
+        patch.object(addon.gfx_builder, 'gfx_steps', fake_gfx):
     with tempfile.TemporaryDirectory(dir=root / 'tests') as folder:
         good_directory = Path(folder)
         prefs.output_path = folder
@@ -230,7 +332,7 @@ with patch.object(op, 'bpy', RenderBpy()), patch.object(op, 'potrace_steps', fak
             assert not render_calls and not gfx_calls
 
         prefs.jpexs_path = ''
-        with patch.object(op, 'POTRACE', good_directory / 'absent.exe'):
+        with patch.object(addon.svg_builder, 'POTRACE', good_directory / 'absent.exe'):
             expect_preflight_error('Potrace is missing')
         expect_preflight_error('Set JPEXS Folder')
         prefs.jpexs_path = folder
@@ -258,7 +360,7 @@ with patch.object(op, 'bpy', RenderBpy()), patch.object(op, 'potrace_steps', fak
 
         prefs.jpexs_path = ''
         scene.mlo_name = '  '
-        with patch.object(op, 'ExportLayers', wraps=op.ExportLayers) as prepare:
+        with patch.object(addon.export_pipeline, 'ExportLayers', wraps=addon.export_layers.ExportLayers) as prepare:
             assert bpy.ops.gtaminimap.make_shot() == {'FINISHED'}
             assert prepare.call_count == 1, 'both floors must share the same layer snapshot'
         sources = target / 'Sources' / 'test_mlo'

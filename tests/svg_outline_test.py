@@ -58,6 +58,15 @@ for path in [hole, overlap, 'M0 0L10 0L2 3L12 8L0 10Z']:
             expected = inside(point, strokes) and not inside(point, original)
             assert inside(point, result) == expected, (path, point)
 
+# Preserve true curves. Square tiny bevels even at a subpath seam.
+curve = 'M0 0C50 0 100 50 100 100C50 100 0 50 0 0Z'
+assert outline.square_corners(curve) == curve
+for path in ('M0 0L190 0L200 10L200 200L0 200Z',
+             'M200 10L200 200L0 200L0 0L190 0Z',
+             'M0 0L190 0C196 0 200 4 200 10L200 200L0 200Z'):
+    aligned = outline.potrace_contours(outline.square_corners(path), 0.01)
+    assert len(aligned) == 1 and abs(outline._area(aligned[0]) - 40000) < 0.001, aligned
+
 # Real Potrace uses multiple relative cubic segments and group transforms.
 with tempfile.TemporaryDirectory(dir=Path(__file__).parent, prefix='outline_test_') as folder:
     folder = Path(folder)

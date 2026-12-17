@@ -2,12 +2,21 @@
 
 from contextlib import contextmanager
 
-from bpy.app.handlers import load_pre, persistent
+from bpy.app.handlers import load_pre, persistent, save_pre, save_post, save_post_fail
+
+from . import export_session
 
 
 _previews = {}
+_suspended = []
 _shading_fields = ('light', 'color_type', 'background_type', 'background_color',
                    'show_backface_culling', 'show_cavity')
+
+
+def _read_shading(space):
+    shading = space.shading
+    return {field: tuple(shading.background_color) if field == 'background_color'
+            else getattr(shading, field) for field in _shading_fields}
 
 
 class PreviewState:
@@ -18,6 +27,7 @@ class PreviewState:
         self.show_collisions = getattr(scene, 'sollumz_show_collisions', None)
         self.shading = {}
         self.colors = {}
+        self.auto_roles = {}
         self.visibility = {}
 
     def apply_shading(self, screen, background_color):
@@ -31,10 +41,7 @@ class PreviewState:
                     continue
                 shading = space.shading
                 if space not in self.shading:
-                    self.shading[space] = {
-                        field: tuple(shading.background_color) if field == 'background_color'
-                        else getattr(shading, field) for field in _shading_fields
-                    }
+                    self.shading[space] = _read_shading(space)
                 shading.light = 'FLAT'
                 shading.color_type = 'OBJECT'
                 shading.background_type = 'VIEWPORT'
@@ -56,6 +63,27 @@ class PreviewState:
             for obj, hidden in before.items():
                 if obj.hide_get(view_layer=view_layer) != hidden:
                     self.visibility.setdefault((view_layer, obj), hidden)
+
+    def snapshot(self):
+        """Capture the current values of only the fields touched by this preview."""
+        current = PreviewState(self.scene)
+        for space in self.shading:
+            try:
+                current.shading[space] = _read_shading(space)
+            except ReferenceError:
+                continue
+        for obj in self.colors:
+            try:
+                current.colors[obj] = tuple(obj.color)
+            except ReferenceError:
+                continue
+        for layer, obj in self.visibility:
+            try:
+                if obj.name in layer.objects:
+                    current.visibility[layer, obj] = obj.hide_get(view_layer=layer)
+            except ReferenceError:
+                continue
+        return current
 
     def restore(self):
         try:
@@ -120,15 +148,45 @@ def _restore_previews():
 @persistent
 def _on_load(_dummy):
     _previews.clear()
+    _suspended.clear()
+
+
+@persistent
+def _before_save(_dummy):
+    # A modal export can temporarily hide whole layers. Unwind it before
+    # serializing the scene, including when another window initiates a save.
+    export_session.stop_export()
+    if _suspended:
+        return
+    for original in _previews.values():
+        try:
+            _suspended.append(original.snapshot())
+            original.restore()
+        except ReferenceError:
+            continue
+
+
+@persistent
+def _after_save(_dummy):
+    while _suspended:
+        _suspended.pop().restore()
+
+
+_handlers = ((load_pre, _on_load), (save_pre, _before_save),
+             (save_post, _after_save), (save_post_fail, _after_save))
 
 
 def register():
-    if _on_load not in load_pre:
-        load_pre.append(_on_load)
+    for handlers, callback in _handlers:
+        if callback not in handlers:
+            handlers.append(callback)
 
 
 def unregister():
-    load_pre.remove(_on_load)
+    for handlers, callback in _handlers:
+        if callback in handlers:
+            handlers.remove(callback)
+    _suspended.clear()
     _restore_previews()
 
 
@@ -147,9 +205,15 @@ def temporary_render_settings(scene, resolution, space=None):
         render.resolution_x = render.resolution_y = resolution
         yield
     finally:
-        scene.camera = camera
+        try:
+            scene.camera = camera
+        except ReferenceError:
+            scene.camera = None
         if local:
-            space.camera = local_camera
+            try:
+                space.camera = local_camera
+            except ReferenceError:
+                pass
         render.filepath, render.film_transparent = filepath, film_transparent
         render.resolution_x, render.resolution_y = resolution_before
         image.file_format, image.color_mode, image.color_depth = file_format, color_mode, color_depth

@@ -1,6 +1,6 @@
 """Encode Blender's rendered PNGs as top-down, byte-padded PBM rows."""
 
-from contextlib import closing, nullcontext
+from contextlib import closing, nullcontext, ExitStack
 
 import bpy
 import numpy as np
@@ -60,6 +60,32 @@ def _rows(path, measure):
             yield band, height, channels == 4
     finally:
         image.close()
+
+
+def save_paint_masks(path, paths, performance):
+    """Split one depth-tested object-ID image into PBMs, keeping only one band in memory."""
+    measure = performance.measure
+    found = set()
+    size = None
+    with ExitStack() as stack:
+        files = {key: stack.enter_context(p.open('wb')) for key, p in paths.items()}
+        rows = stack.enter_context(closing(_rows(path, measure)))
+        for band, height, _ in rows:
+            with measure('PBM generation'):
+                if size is None:
+                    size = band.shape[1], height
+                    for stream in files.values():
+                        stream.write(('P4\n%d %d\n' % size).encode('ascii'))
+                bits = band > (127 if band.dtype == np.uint8 else 0.5)
+                ids = bits[..., 0].astype(np.uint8) + 2 * bits[..., 1].astype(np.uint8) + 4 * bits[..., 2].astype(np.uint8)
+                if bits.shape[2] == 4:
+                    ids[~bits[..., 3]] = 0
+                for code, (key, stream) in enumerate(files.items(), 1):
+                    mask = ids == code
+                    if mask.any():
+                        found.add(key)
+                    stream.write(np.packbits(mask, axis=1, bitorder='big').tobytes())
+    return found, size
 
 
 def save_potrace_ready(png_path, out_path, bg_color, *, transparency_background=None, performance=None):

@@ -37,7 +37,7 @@ def peak_memory_mib():
 
 def scale_test(addon, prefs, root, count, floors):
     scene = bpy.context.scene
-    op = addon.operator
+    op = addon.export_pipeline
     ids = list(range(-1, floors - 1)) if floors == 5 else list(range(floors))
     scene.mlo_name = 'scale_test'
     cube = scene.objects['Cube']
@@ -69,11 +69,6 @@ def scale_test(addon, prefs, root, count, floors):
     bpy.context.view_layer.update()
     before = {obj: obj.hide_viewport for obj in scene.objects}
     metrics = dict(meshes=count, floors=floors, renders=0, writes=0, prepare=0., switch=0., gl=0.)
-    operator = op.GTAMINIMAP_OT_make_shot
-    original_render = operator.render_layer
-    original_floor = operator.export_floor
-    started = None
-
     def timed_gl(**kwargs):
         start = perf_counter()
         result = bpy.ops.render.opengl(**kwargs)
@@ -88,35 +83,15 @@ def scale_test(addon, prefs, root, count, floors):
             return getattr(bpy, name)
 
     op.bpy = RenderProxy()
-    if not hasattr(op, 'ExportLayers'):
-        # Legacy implementation restores all non-members after each draw.
-        def timed_floor(*args, **kwargs):
-            nonlocal started
-            started = perf_counter()
-            return original_floor(*args, **kwargs)
+    prefs.debug_info = prefs.debug_performance = True
+    original_report = addon.export_layers.ExportPerformance.report
 
-        def timed_render(self, context, viewport, visible, members, *args):
-            nonlocal started
-            start = perf_counter()
-            if started is not None:
-                metrics['prepare'] += start - started
-                started = None
-            metrics['writes'] += 2 * (len(visible) - len(members))
-            old_gl = metrics['gl']
-            original_render(self, context, viewport, visible, members, *args)
-            metrics['switch'] += perf_counter() - start - (metrics['gl'] - old_gl)
+    def report(self):
+        metrics.update(writes=self.writes, prepare=self.times['Layer preparation'],
+                       switch=self.times['Visibility switching'])
+        original_report(self)
 
-        operator.export_floor, operator.render_layer = timed_floor, timed_render
-    else:
-        prefs.debug_info = prefs.debug_performance = True
-        original_report = op.ExportPerformance.report
-
-        def report(self):
-            metrics.update(writes=self.writes, prepare=self.times['Layer preparation'],
-                           switch=self.times['Visibility switching'])
-            original_report(self)
-
-        op.ExportPerformance.report = report
+    addon.export_layers.ExportPerformance.report = report
 
     with tempfile.TemporaryDirectory(dir=root / 'tests') as folder:
         prefs.output_path = folder
@@ -126,6 +101,9 @@ def scale_test(addon, prefs, root, count, floors):
             metrics.update(total=perf_counter() - start, peak_mib=peak_memory_mib())
         assert all(obj.hide_viewport == old for obj, old in before.items())
         assert metrics['renders'] == 4 * floors
+        # Layer switches are independent of the floor count. In this fixture
+        # the first and last quarter of objects each change visibility twice.
+        assert metrics['writes'] == 3 * count + 2 * (floors + 2), metrics
         output = Path(folder) / 'Minimap_Untitled'
         sources = output / 'Sources' / scene.mlo_name
         shapes = [2 * i + 3 for i in ids]
@@ -135,7 +113,7 @@ def scale_test(addon, prefs, root, count, floors):
             assert len(ET.fromstring(data).findall('.//{*}path')) >= 5
             svg.update(data)
         xml = Path(folder) / 'check.xml'
-        op.run_ffdec(Path(prefs.jpexs_path) / 'ffdec-cli.exe', '-swf2xml', next(output.glob('*.gfx')), xml)
+        addon.gfx_builder.run_ffdec(Path(prefs.jpexs_path) / 'ffdec-cli.exe', '-swf2xml', next(output.glob('*.gfx')), xml)
         gfx = hashlib.sha256()
         doc = ET.parse(xml)
         for shape in shapes:
@@ -156,7 +134,7 @@ def run():
     addon = importlib.util.module_from_spec(spec)
     sys.modules[spec.name] = addon
     spec.loader.exec_module(addon)
-    op = addon.operator
+    op = addon.export_pipeline
     entry = bpy.context.preferences.addons.new()
     entry.module = spec.name
     addon.register()
@@ -217,11 +195,11 @@ def run():
 
         setattr(owner, name, timed_steps if name.endswith('_steps') else timed)
 
-    track(op.GTAMINIMAP_OT_make_shot, 'render_layer', 'render')
-    track(op, '_save_potrace_ready', 'pbm')
-    track(op, 'potrace_steps', 'potrace')
-    track(op, 'merge_svg_layers', 'merge')
-    track(op, 'gfx_steps', 'gfx')
+    track(op, 'render_layer', 'render')
+    track(op, 'save_potrace_ready', 'pbm')
+    track(addon.svg_builder, 'potrace_steps', 'potrace')
+    track(addon.svg_builder, 'merge_svg_layers', 'merge')
+    track(addon.gfx_builder, 'gfx_steps', 'gfx')
     with tempfile.TemporaryDirectory(dir=root / 'tests', prefix='performance_') as scratch:
         prefs.output_path = scratch
         with bpy.context.temp_override(area=area, region=region):
@@ -230,7 +208,7 @@ def run():
             elapsed = perf_counter() - start
         memory = peak_memory_mib()
         output = Path(scratch) / 'Minimap_Untitled'
-        gfx = output / f'int{op.joaat(scene.mlo_name)}.gfx'
+        gfx = output / f'int{addon.gfx_builder.joaat(scene.mlo_name)}.gfx'
         assert gfx.read_bytes().startswith(b'GFX')
         first = output / 'Sources' / scene.mlo_name / '3.svg'
         root_svg = ET.parse(first).getroot()
@@ -238,7 +216,7 @@ def run():
         assert len(timings['render']) == 2 and len(timings['potrace']) == 1
         assert len(root_svg.findall('.//{*}path')) == 2
         xml_path = Path(scratch) / 'result.xml'
-        op.run_ffdec(Path(prefs.jpexs_path) / 'ffdec-cli.exe', '-swf2xml', gfx, xml_path)
+        addon.gfx_builder.run_ffdec(Path(prefs.jpexs_path) / 'ffdec-cli.exe', '-swf2xml', gfx, xml_path)
         xml = ET.parse(xml_path).getroot()
         backgrounds = []
         for node in xml.findall('.//item'):
@@ -272,10 +250,10 @@ def run():
         assert second.read_bytes() != previous[1]
         for folder in (first.parent, second.parent):
             assert {p.name for p in folder.iterdir()} == {'3.svg'}
-        other_gfx = output / f'int{op.joaat(scene.mlo_name)}.gfx'
+        other_gfx = output / f'int{addon.gfx_builder.joaat(scene.mlo_name)}.gfx'
         assert set(output.iterdir()) == {gfx, other_gfx, output / 'Sources'}
         other_xml = Path(scratch) / 'second.xml'
-        op.run_ffdec(Path(ffdec) / 'ffdec-cli.exe', '-swf2xml', other_gfx, other_xml)
+        addon.gfx_builder.run_ffdec(Path(ffdec) / 'ffdec-cli.exe', '-swf2xml', other_gfx, other_xml)
 
         def records_for(document, shape):
             records = document.find(f".//item[@shapeId='{shape}']//shapeRecords")

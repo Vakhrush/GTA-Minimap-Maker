@@ -113,7 +113,8 @@ def modal(operator, context, event):
         if result != {'RUNNING_MODAL'}:
             job.close()
             if result == {'FINISHED'}:
-                operator.report({'INFO'}, 'Minimap export complete.')
+                message = 'Preview opened.' if operator.target == 'PREVIEW' else 'Minimap export complete.'
+                operator.report({'INFO'}, message)
             return result
         return {'PASS_THROUGH'}
     # Keep the sidebar button usable while preventing edits in the viewport.

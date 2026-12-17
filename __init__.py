@@ -12,7 +12,7 @@ bl_info = {
 
 import bpy
 
-from bpy.props import StringProperty, BoolProperty
+from bpy.props import StringProperty
 from . import export_session, floor_cameras, operator, panel, preferences, scene_state
 
 
@@ -26,20 +26,12 @@ def register():
         update=floor_cameras.remember_camera_mlo,
     )
 
-    bpy.types.Scene.has_basement = BoolProperty(
-        name="Has basement",
-        default=False
-    )
-
     floor_cameras.register()
     for mod in modules:
-        if hasattr(mod, "classes"):
-            for cls in mod.classes:
-                bpy.utils.register_class(cls)
+        for cls in mod.classes:
+            bpy.utils.register_class(cls)
 
-    addon_entry = bpy.context.preferences.addons.get(__package__)
-    if addon_entry is not None:
-        preferences.migrate_preferences(addon_entry.preferences)
+    preferences.migrate_preferences(preferences.addon_preferences(bpy.context))
     scene_state.register()
     bpy.app.handlers.load_pre.append(export_session.stop_export)
 
@@ -48,13 +40,11 @@ def unregister():
     export_session.stop_export()
     bpy.app.handlers.load_pre.remove(export_session.stop_export)
     scene_state.unregister()
-    del bpy.types.Scene.has_basement
     del bpy.types.Scene.mlo_name
 
     for mod in reversed(modules):
-        if hasattr(mod, "classes"):
-            for cls in reversed(mod.classes):
-                bpy.utils.unregister_class(cls)
+        for cls in reversed(mod.classes):
+            bpy.utils.unregister_class(cls)
     floor_cameras.unregister()
 
 

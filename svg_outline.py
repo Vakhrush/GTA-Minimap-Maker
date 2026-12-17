@@ -44,10 +44,10 @@ def _flatten(p0, p1, p2, p3, tolerance, output, depth=0):
     _flatten(f, e, c, p3, tolerance, output, depth + 1)
 
 
-def potrace_contours(path_data, tolerance):
+def _segments(path_data):
     """Parse Potrace M/L/C/Z (including relative and repeated coordinates)."""
     tokens = re.findall(r'[A-Za-z]|[-+]?(?:\d*\.\d+|\d+\.?\d*)(?:[eE][-+]?\d+)?', path_data)
-    contours, points = [], []
+    points = []
     current = (0.0, 0.0)
     command, i = None, 0
     while i < len(tokens):
@@ -56,11 +56,10 @@ def potrace_contours(path_data, tolerance):
             i += 1
         if command in ('z', 'Z'):
             if points:
-                current = points[0]
-                if points[-1] == points[0]:
-                    points.pop()
-                if len(points) >= 3:
-                    contours.append(points)
+                current = points[0][-1]
+                if points[-1][-1] != current:
+                    points.append([current])
+                yield points
             points, command = [], None
             continue
         if command not in ('m', 'M', 'l', 'L', 'c', 'C'):
@@ -76,17 +75,87 @@ def potrace_contours(path_data, tolerance):
         if command.lower() == 'm':
             if points:
                 raise ValueError('Shell contour is not closed')
-            points = [coords[0]]
+            points = [coords]
             command = 'l' if command.islower() else 'L'
-        elif command.lower() == 'l':
-            if coords[0] != current:
-                points.append(coords[0])
-        else:
-            _flatten(current, *coords, tolerance, points)
+        elif command.lower() == 'c' or coords[0] != current:
+            points.append(coords)
         current = coords[-1]
     if points:
         raise ValueError('Shell contour is not closed')
+
+
+def potrace_contours(path_data, tolerance):
+    contours = []
+    for segments in _segments(path_data):
+        points = [segments[0][-1]]
+        for coords in segments[1:]:
+            if len(coords) == 1:
+                points.append(coords[0])
+            else:
+                _flatten(points[-1], *coords, tolerance, points)
+        if points[-1] == points[0]:
+            points.pop()
+        if len(points) >= 3:
+            contours.append(points)
     return contours
+
+
+def square_corners(path_data):
+    """Square tiny bevels/fillets between long perpendicular runs. Preserve other cubics."""
+    output = []
+    changed = False
+    for segments in _segments(path_data):
+        edges = segments[1:]
+        count = len(edges)
+        replacements = {}
+        for i, edge in enumerate(edges):
+            if count < 4 or len(edges[i-1]) != 1 or len(edges[(i+1) % count]) != 1:
+                continue
+            a, b = edges[i-1][-1], edge[-1]
+            u = _sub(a, edges[i-2][-1])
+            v = _sub(edges[(i+1) % count][-1], b)
+            lu, lv = math.hypot(*u), math.hypot(*v)
+            # Up to three raster pixels in Potrace's default 1/10 pixel units.
+            if math.dist(a, b) > min(30, 0.2 * min(lu, lv)):
+                continue
+            cross = _cross(u, v)
+            if not cross or abs(cross) < math.cos(math.radians(3)) * lu * lv:
+                continue
+            t = _cross(_sub(b, a), v) / cross
+            r = _cross(u, _sub(b, a)) / cross
+            if t <= 0 or r <= 0:
+                continue
+            corner = (a[0]+t*u[0], a[1]+t*u[1])
+            if any(math.dist(p, corner) > 30 for p in edge):
+                continue
+            replacements[i] = corner
+        # Snap slightly skewed, axis-aligned straight corners without moving
+        # the ends of Bezier curves or joining different contours.
+        if not replacements and count >= 4 and all(len(e) == 1 for e in edges):
+            pts = [e[-1] for e in edges]
+            for i, point in enumerate(pts):
+                a, b = pts[i-1], pts[(i+1) % count]
+                for j in (0, 1):
+                    k = 1-j
+                    if (abs(point[j]-a[j]) < min(10, .025*abs(point[k]-a[k])) and
+                            abs(point[k]-b[k]) < min(10, .025*abs(point[j]-b[j]))):
+                        fixed = [(a[j]+point[j])/2, (point[k]+b[k])/2]
+                        fixed = tuple(fixed if j == 0 else fixed[::-1])
+                        if fixed != point:
+                            edges[i] = [fixed]
+                            changed = True
+        for i, point in replacements.items():
+            edges[i-1] = [point]
+            changed = True
+        kept = [e for i, e in enumerate(edges) if i not in replacements]
+        if not kept:
+            continue
+        def fmt(points):
+            return ' '.join(f'{x:.8f},{y:.8f}' for x,y in points)
+        output.append('M'+fmt([kept[-1][-1]]))
+        output.extend(('L' if len(e) == 1 else 'C') + fmt(e) for e in kept)
+        output.append('Z')
+    return ''.join(output) if changed else path_data
 
 
 def _stroke_polygons(contours, radius):

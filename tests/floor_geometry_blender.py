@@ -5,7 +5,6 @@ blender --background --factory-startup --python-exit-code 1
 """
 
 import importlib.util
-import math
 from time import perf_counter
 from unittest.mock import patch
 from pathlib import Path
@@ -115,9 +114,9 @@ with patch.multiple(addon.operator, **{name: measure(name) for name in timings})
 assert len(timings['detect_floor_bounds']) == 1 and len(timings['fit_camera']) == 3
 print('GEOMETRY_MS', 'refresh', round(duration * 1000, 3),
       {name: round(sum(times) * 1000, 3) for name, times in timings.items()})
-assert [item[2] for item in addon.operator.active_floor_cameras(scene)] == [1, 3, 7]
+assert [item[2] for item in addon.floor_cameras.active_floor_cameras(scene)] == [1, 3, 7]
 for floor_id, (lower, upper) in bounds.items():
-    camera = scene.objects[addon.operator.floor_camera_name(floor_id)]
+    camera = scene.objects[addon.floor_cameras.floor_camera_name(floor_id)]
     assert abs(camera.location.z - (upper - 0.1 * (upper - lower))) < 1e-4
     assert abs(camera.data.clip_end - 0.91 * (upper - lower)) < 1e-4
     assert abs(camera.data.clip_start - 0.001) < 1e-6

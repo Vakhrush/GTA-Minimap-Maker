@@ -21,7 +21,7 @@ def main():
     # Freeze the checkout for the whole series. No dependency on Git history.
     with tempfile.TemporaryDirectory(prefix='minimap_scale_') as folder:
         snapshot = Path(folder)
-        for path in [*root.glob('*.py'), root / 'potrace.exe', root / 'intEXAMPLE.gfx']:
+        for path in [*root.glob('*.py'), root / 'potrace.exe', root / 'intEXAMPLE.gfx', root / 'intEXAMPLE.xml', root / 'preview.html']:
             shutil.copyfile(path, snapshot / path.name)
         (snapshot / 'tests').mkdir()
         script = snapshot / 'tests' / ('memory_blender.py' if args.memory else 'minimap_performance_blender.py')

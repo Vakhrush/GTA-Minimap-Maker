@@ -73,7 +73,7 @@ legacy_data.type = 'ORTHO'
 legacy_camera = bpy.data.objects.new('MinimapCam_1floor', legacy_data)
 scene.collection.objects.link(legacy_camera)
 assert not any(item[:2] == ('panel', 'gtaminimap_floor_cameras') for item in draw_panel())
-assert addon.operator.active_floor_cameras(scene)[0][1] == legacy_camera
+assert addon.floor_cameras.active_floor_cameras(scene)[0][1] == legacy_camera
 assert bpy.ops.gtaminimap.prepare_scene() == {'FINISHED'}
 assert ('panel', 'gtaminimap_floor_cameras', False) in draw_panel()
 assert ('property', 'mode') not in draw_panel()
@@ -96,7 +96,7 @@ assert bpy.ops.gtaminimap.apply_floor_range(floor_id=0) == {'FINISHED'}
 assert_range(camera, (1.25, 4.5))
 assert scene.camera == old_camera
 camera.name = 'Renamed floor camera'
-assert addon.operator.active_floor_cameras(scene)[0][1] == camera
+assert addon.floor_cameras.active_floor_cameras(scene)[0][1] == camera
 assert bpy.ops.gtaminimap.prepare_scene() == {'FINISHED'}
 assert scene.camera == camera
 assert_range(camera, (1.25, 4.5))
@@ -123,22 +123,46 @@ assert other != camera
 assert bpy.ops.gtaminimap.exit_minimap_mode() == {'FINISHED'}
 scene.mlo_name = 'test_interior'
 scene.mlo_name = ''
-assert addon.operator.active_floor_cameras(scene)[0][1] == camera
+assert addon.floor_cameras.active_floor_cameras(scene)[0][1] == camera
 scene.mlo_name = 'test_interior'
 
 with tempfile.TemporaryDirectory(dir=root / 'tests') as work_dir:
     filepath = str(Path(work_dir) / 'floor_cameras.blend')
+    original = (scene.camera.name, scene.render.resolution_x, tuple(scene.objects['Cube'].color))
+    assert bpy.ops.gtaminimap.prepare_scene() == {'FINISHED'}
+    cube = scene.objects['Cube']
+    prefs_entry.preferences.custom_paint_color = (0.5, 0.25, 0.125, 1)
+    prefs_entry.preferences.draw_on_top = True
+    with bpy.context.temp_override(selected_objects=[cube]):
+        assert bpy.ops.gtaminimap.apply_color_selected() == {'FINISHED'}
+    preview = addon.scene_state.active_preview(scene)
+    with preview.track_visibility(bpy.context.view_layer):
+        cube.hide_set(True)
+    # A failed save must resume the same preview as a successful one.
+    addon.scene_state._before_save(None)
+    assert not cube.hide_get() and tuple(cube.color) == original[2]
+    assert addon.scene_state._after_save in bpy.app.handlers.save_post_fail
+    addon.scene_state._after_save(None)
+    assert cube.hide_get() and scene.camera == camera
     bpy.ops.wm.save_as_mainfile(filepath=filepath)
+    assert scene.camera == camera and cube.hide_get() and tuple(cube.color) == (0.5, 0.25, 0.125, 1)
     bpy.ops.wm.open_mainfile(filepath=filepath)
     scene = bpy.context.scene
+    cube = scene.objects['Cube']
+    assert (scene.camera.name, scene.render.resolution_x, tuple(cube.color)) == original
+    assert not cube.hide_get() and cube['_gtaminimap_draw_on_top']
+    assert addon.scene_state.active_preview(scene) is None
     floor = addon.floor_cameras.floor_entries(scene)[0]
     assert floor.mode == 'MANUAL_Z' and (floor.lower_z, floor.upper_z) == (1.25, 4.5)
     assert floor.camera.name == 'Renamed floor camera'
+    assert bpy.ops.gtaminimap.prepare_scene() == {'FINISHED'}
+    assert tuple(cube.color) == (0.5, 0.25, 0.125, 1)
+    assert bpy.ops.gtaminimap.exit_minimap_mode() == {'FINISHED'}
     assert_range(floor.camera, (1.25, 4.5))
     assert ('label', 'Floor Cameras') in draw_panel()
     bpy.data.objects.remove(floor.camera, do_unlink=True)
     assert not any(item[:2] == ('panel', 'gtaminimap_floor_cameras') for item in draw_panel())
-    assert addon.operator.active_floor_cameras(scene) == []
+    assert addon.floor_cameras.active_floor_cameras(scene) == []
     assert bpy.ops.gtaminimap.prepare_scene() == {'FINISHED'}
     floor = addon.floor_cameras.floor_entries(scene)[0]
     assert floor.mode == 'MANUAL_Z'
