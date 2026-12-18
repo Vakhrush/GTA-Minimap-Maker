@@ -89,11 +89,37 @@ def palette_updated(self, context):
     sync_colors(self, context)
 
 
+def draw_palette(layout, prefs):
+    layout.prop(prefs, 'entity_color', text='Entity')
+    layout.prop(prefs, 'shell_color', text='Shell')
+    layout.prop(prefs, 'background_color', text='Walls')
+
+
+def draw_custom_paint(layout, prefs):
+    layout.label(text='Custom Paint')
+    row = layout.row()
+    row.label(text='Color')
+    right = row.row()
+    right.alignment = 'RIGHT'
+    right.prop(prefs, 'draw_on_top')
+    layout.prop(prefs, 'custom_paint_color', text='')
+
+
+GITHUB_URL = 'https://github.com/Vakhrush/GTA-Minimap-Maker'
+
+
 class GTAMINIMAP_Preferences(bpy.types.AddonPreferences):
     bl_idname = __package__
 
-    tab: bpy.props.EnumProperty(items=[('GENERAL', 'General', ''), ('POTRACE', 'Potrace', '')],
-                                options={'SKIP_SAVE'})
+    tab: bpy.props.EnumProperty(items=[
+        ('GENERAL', 'General', ''),
+        ('COLORS', 'Minimap Colors', ''),
+        ('POTRACE', 'Potrace', ''),
+        ('ADVANCED', 'Advanced', ''),
+        ('THANKS', 'Thanks!', ''),
+    ], options={'SKIP_SAVE'})
+    hide_export_settings: bpy.props.BoolProperty(
+        name='Hide Export Settings in Panel', default=False)
     color_tolerance: bpy.props.IntProperty(
         name='Color Tolerance', default=COLOR_TOLERANCE, min=0, max=255,
         description='Maximum difference per sRGB channel. Zero matches exact 8-bit colors')
@@ -127,7 +153,6 @@ class GTAMINIMAP_Preferences(bpy.types.AddonPreferences):
         default='SHELL'
     )
     background_expanded: bpy.props.BoolProperty(name="Background", default=True)
-    advanced_expanded: bpy.props.BoolProperty(name="Advanced Settings", default=False)
     ortho_scale_margin: bpy.props.FloatProperty(
         name="Orthographic Scale Margin", subtype='PERCENTAGE', default=1.0, min=0.0, max=100.0)
     camera_clipping_margin: bpy.props.FloatProperty(
@@ -282,8 +307,30 @@ class GTAMINIMAP_Preferences(bpy.types.AddonPreferences):
 
     def draw(self, context):
         layout = self.layout
-        layout.label(text="GTA Minimap Maker Preferences")
-        layout.prop(self, 'tab', expand=True)
+        layout.row(align=True).prop(self, 'tab', expand=True)
+        layout.separator()
+        if self.tab == 'THANKS':
+            message = layout.row()
+            message.alignment = 'CENTER'
+            message.label(text='Thank you for using the add-on!', translate=False)
+            emoji = layout.row()
+            emoji.alignment = 'CENTER'
+            emoji.scale_y = 1.5
+            emoji.label(text='🪄✨', translate=False)
+            links = layout.row(align=True)
+            links.alignment = 'CENTER'
+            links.operator('wm.url_open', text='GitHub', icon='URL').url = GITHUB_URL
+            links.operator('wm.url_open', text='Potrace', icon='URL').url = 'https://potrace.sourceforge.net/'
+            return
+        if self.tab == 'COLORS':
+            draw_palette(layout, self)
+            draw_custom_paint(layout.box(), self)
+            layout.prop(self, 'color_tolerance')
+            layout.prop(self, 'sync_palette')
+            return
+        if self.tab == 'ADVANCED':
+            self.draw_advanced(layout)
+            return
         if self.tab == 'POTRACE':
             layout.prop(self, 'parallel_vectorization')
             for field in POTRACE_FIELDS:
@@ -302,20 +349,8 @@ class GTAMINIMAP_Preferences(bpy.types.AddonPreferences):
         row.enabled = self.manual_quality
         row.prop(self, "shot_resolution")
         layout.prop(self, "author")
+        layout.operator('wm.url_open', text='GitHub', icon='URL').url = GITHUB_URL
         layout.separator()
-        box = layout.box()
-        box.label(text="Minimap Colors")
-        box.prop(self, 'entity_color')
-        box.prop(self, 'shell_color')
-        box.prop(self, 'background_color', text="Walls")
-        box.prop(self, 'color_tolerance')
-        box.prop(self, 'sync_palette')
-
-        layout.separator()
-        cbox = layout.box()
-        cbox.label(text="Custom Paint")
-        cbox.prop(self, 'custom_paint_color')
-
         layout.prop(self, 'background_enabled')
         box = layout.box()
         box.enabled = self.background_enabled
@@ -326,14 +361,14 @@ class GTAMINIMAP_Preferences(bpy.types.AddonPreferences):
             row.enabled = self.background_mode == 'SHELL'
             row.prop(self, 'wall_thickness')
 
+    def draw_advanced(self, layout):
+        layout.prop(self, 'hide_export_settings')
         box = layout.box()
-        box.prop(self, 'advanced_expanded', icon='TRIA_DOWN' if self.advanced_expanded else 'TRIA_RIGHT', emboss=False)
-        if self.advanced_expanded:
-            box.prop(self, 'square_corners')
-            box.prop(self, 'world_wall_width')
-            box.prop(self, 'ortho_scale_margin')
-            box.prop(self, 'camera_clipping_margin')
-            box.prop(self, 'camera_height_offset')
+        box.prop(self, 'square_corners')
+        box.prop(self, 'world_wall_width')
+        box.prop(self, 'ortho_scale_margin')
+        box.prop(self, 'camera_clipping_margin')
+        box.prop(self, 'camera_height_offset')
         layout.prop(self, 'auto_hide_collisions')
         layout.prop(self, 'hide_doors')
         layout.prop(self, 'show_workload_warning')

@@ -6,7 +6,7 @@ bl_info = {
     "location": "View3D > Sidebar > GTA Tools",
     "description": "Create GTA V minimaps using Sollumz 2.9.1.",
     "warning": "",
-    "wiki_url": "https://github.com/Vakhrush/GTA-Minimap-Maker/",
+    "doc_url": "https://github.com/Vakhrush/GTA-Minimap-Maker/",
     "category": "3D View",
 }
 

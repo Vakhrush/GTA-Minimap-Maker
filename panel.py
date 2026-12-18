@@ -1,6 +1,7 @@
 import bpy
 
 from . import export_session
+from .preferences import draw_palette, draw_custom_paint
 from .floor_cameras import selected_floor, visible_floor_entries
 
 
@@ -36,6 +37,10 @@ def draw_cameras(layout, scene):
     following = row.row(align=True)
     following.enabled = len(cameras) > 1
     following.operator('gtaminimap.view_camera', text='', icon='TRIA_RIGHT').floor_id = cameras[(index + 1) % len(cameras)].floor_id
+    row = body.row(align=True)
+    row.prop(selected.camera, 'location', index=2, text='Z')
+    row.prop(selected.camera, 'lock_location', index=2, text='',
+             icon='LOCKED' if selected.camera.lock_location[2] else 'UNLOCKED', emboss=False)
     body.prop(selected, 'mode', expand=True)
     if selected.mode == 'MANUAL_Z':
         body.prop(selected, 'lower_z')
@@ -52,18 +57,18 @@ def draw_cameras(layout, scene):
     shot.floor_id = selected.floor_id
 
 
-def draw_settings(layout, prefs):
+def draw_colors(layout, prefs):
     body = section(layout, 'colors', 'Minimap Colors')
-    if body is not None:
-        body.prop(prefs, 'entity_color', text='Entity')
-        body.prop(prefs, 'shell_color', text='Shell')
-        body.prop(prefs, 'background_color', text='Walls')
-        body.operator('gtaminimap.reset_colors', text='Reset Minimap Colors', icon='FILE_REFRESH')
-    body = section(layout, 'paint', 'Custom Paint')
-    if body is not None:
-        body.prop(prefs, 'custom_paint_color', text='Color')
-        body.prop(prefs, 'draw_on_top')
-        body.operator('gtaminimap.apply_color_selected', icon='BRUSH_DATA')
+    if body is None:
+        return
+    draw_palette(body, prefs)
+    body.operator('gtaminimap.reset_colors', text='Reset Minimap Colors', icon='FILE_REFRESH')
+    body.separator()
+    draw_custom_paint(body, prefs)
+    body.operator('gtaminimap.apply_color_selected', icon='BRUSH_DATA')
+
+
+def draw_export_settings(layout, prefs):
     body = section(layout, 'export_settings', 'Export Settings')
     if body is not None:
         row = body.row()
@@ -105,15 +110,19 @@ class GTAMINIMAP_PT_panel(bpy.types.Panel):
         draw_cameras(layout, scene)
         addon = context.preferences.addons.get(__package__)
         if addon:
-            draw_settings(layout, addon.preferences)
+            draw_colors(layout, addon.preferences)
         layout.separator()
         row = layout.row()
+        row.scale_y = 1.6
         row.enabled = bool(scene.mlo_name.strip())
         row.operator('gtaminimap.make_shot', text='Create GFX', icon='EXPORT').target = 'GFX'
+        layout.separator()
         layout.operator('gtaminimap.make_shot', text='Export SVG Only', icon='EXPORT').target = 'SVG'
         row = layout.row(align=True)
         row.operator('gtaminimap.open_folder', icon='FILE_FOLDER')
         row.operator('gtaminimap.open_folder', text='', icon='FILE_IMAGE').sources = True
+        if addon and not addon.preferences.hide_export_settings:
+            draw_export_settings(layout, addon.preferences)
 
 
 classes = (GTAMINIMAP_MT_floor_cameras, GTAMINIMAP_PT_panel)

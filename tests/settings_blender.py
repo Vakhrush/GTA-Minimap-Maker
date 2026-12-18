@@ -96,13 +96,20 @@ class PreferenceView:
 records = []
 prefs.manual_quality = False
 prefs.background_mode = 'FILL'
-prefs.advanced_expanded = True
+prefs.tab = 'GENERAL'
 settings.GTAMINIMAP_Preferences.draw(PreferenceView(Layout(records)), bpy.context)
 assert next(item for item in records if item[1] == 'shot_resolution')[2] is False
 assert next(item for item in records if item[1] == 'wall_thickness')[2] is False
+assert any(item[1] == 'background_enabled' for item in records)
+assert not any(item[1] == 'custom_paint_color' for item in records)
+for tab in ('THANKS', 'COLORS', 'ADVANCED'):
+    prefs.tab = tab
+    settings.GTAMINIMAP_Preferences.draw(PreferenceView(Layout(records)), bpy.context)
+assert not prefs.hide_export_settings
+assert any(item[1] == 'hide_export_settings' for item in records)
 assert any(item[1] == 'camera_height_offset' for item in records)
 names = [item[1] for item in records]
-assert names.index('background_color') < names.index('custom_paint_color') < names.index('background_enabled')
+assert names.index('background_color') < names.index('custom_paint_color') < names.index('color_tolerance')
 assert names.index('keep_source_svg') + 1 == names.index('debug_info')
 assert 'color_tolerance' in names and prefs.color_tolerance == 3
 assert 'potrace_alphamax' not in names
@@ -135,6 +142,7 @@ prefs.debug_performance = True
 assert not addon.diagnostics.debug_enabled('performance')
 prefs.debug_info = True
 assert addon.diagnostics.debug_enabled('performance')
+prefs.tab = 'ADVANCED'
 records.clear()
 settings.GTAMINIMAP_Preferences.draw(PreferenceView(Layout(records)), bpy.context)
 assert any(item[1] == 'debug_performance' for item in records)
