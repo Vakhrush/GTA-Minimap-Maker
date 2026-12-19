@@ -322,6 +322,7 @@ class GTAMINIMAP_Preferences(bpy.types.AddonPreferences):
             links.operator('wm.url_open', text='GitHub', icon='URL').url = GITHUB_URL
             links.operator('wm.url_open', text='Potrace', icon='URL').url = 'https://potrace.sourceforge.net/'
             links.operator('wm.url_open', text='JPEXS', icon='URL').url = 'https://github.com/jindrapetrik/jpexs-decompiler'
+            links.operator('wm.url_open', text='Sollumz', icon='URL').url = 'https://github.com/Sollumz/Sollumz'
             return
         if self.tab == 'COLORS':
             draw_palette(layout, self)
